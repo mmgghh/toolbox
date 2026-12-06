@@ -6,6 +6,7 @@ The rendering tests need DejaVu installed; they skip cleanly when it is not.
 from __future__ import annotations
 
 import re
+import unicodedata
 
 import pytest
 
@@ -712,6 +713,37 @@ def test_cover_page_shows_only_the_title(tmp_path):
     assert "The Title" in cover
     assert ".md" not in cover
     assert source.stem not in cover
+
+
+@needs_fonts
+@needs_shaper
+def test_persian_cover_starts_with_first_title_word(tmp_path):
+    pypdf = pytest.importorskip("pypdf")
+    title = "۰۰ — وضعیت پروژه و نقطه‌ی ورود: سامانه جامع وصول و اجرای مالیاتی"
+    source = tmp_path / "title.md"
+    source.write_text(f"# {title}\n", encoding="utf-8")
+    target = tmp_path / "title.pdf"
+
+    pymd2pdf.convert(source, target, quiet=True)
+
+    first_line = pypdf.PdfReader(target).pages[0].extract_text().splitlines()[0]
+    logical_line = unicodedata.normalize("NFKC", first_line)
+    assert "وضعیت" in logical_line
+
+
+@needs_fonts
+@needs_shaper
+def test_wrapped_persian_heading_starts_with_first_word(tmp_path):
+    pypdf = pytest.importorskip("pypdf")
+    title = "نیازمندی‌ها و طرح پیشنهادی مستندسازی سامانه‌ی جامع وصول و اجرای مالیاتی"
+    source = tmp_path / "heading.md"
+    source.write_text(f"# {title}\n", encoding="utf-8")
+    target = tmp_path / "heading.pdf"
+
+    pymd2pdf.convert(source, target, title_page=False, quiet=True)
+
+    first_line = pypdf.PdfReader(target).pages[0].extract_text().splitlines()[0]
+    assert "نیازمندی" in unicodedata.normalize("NFKC", first_line)
 
 
 # ── HTML headings ───────────────────────────────────────────────────

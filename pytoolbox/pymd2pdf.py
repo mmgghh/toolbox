@@ -88,10 +88,8 @@ def _add_title_page(pdf, title: str) -> None:
     pdf.set_text_color(*document.CLR_HEADING)
     if shaping.is_rtl(title) and pdf.has_persian:
         pdf.set_font(fonts.FONT_FA, "B", 24)
-        pdf.multi_cell(
-            0, 14, shaping.shape_rtl(title),
-            align="C", new_x="LMARGIN", new_y="NEXT",
-        )
+        for line in shaping.shape_rtl_lines(pdf, title, 140):
+            pdf.cell(0, 14, line, align="C", new_x="LMARGIN", new_y="NEXT")
         return
     pdf.set_font(fonts.FONT_SANS, "B", 24)
     for chunk in _wrap_title_words(pdf, title):

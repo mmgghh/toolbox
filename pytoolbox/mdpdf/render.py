@@ -143,10 +143,12 @@ def add_heading(pdf, level, text, align=None):
                 sz * 0.6, bold=True, align=align or "R",
             )
         else:
-            pdf.multi_cell(
-                0, sz * 0.6, shaping.shape_rtl(stripped),
-                align=align or "R", new_x="LMARGIN", new_y="NEXT",
-            )
+            width = pdf.w - pdf.l_margin - pdf.r_margin
+            for line in shaping.shape_rtl_lines(pdf, stripped, width):
+                pdf.cell(
+                    0, sz * 0.6, line,
+                    align=align or "R", new_x="LMARGIN", new_y="NEXT",
+                )
     else:
         pdf.set_font(fonts.FONT_SANS, "B", sz)
         pdf.multi_cell(0, sz * 0.6, stripped, align=align or "L")
