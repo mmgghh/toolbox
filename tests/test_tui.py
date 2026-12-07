@@ -494,6 +494,33 @@ def test_rsync_target_multi_field_uses_rsync_target_input():
     run(scenario())
 
 
+def test_sync_source_and_destination_fit_at_the_top_of_the_form():
+    async def scenario():
+        from textual.widgets import Input, Label
+
+        from pytoolbox.pyssh import sync
+
+        app = ToolboxApp(fake_root)
+        async with app.run_test(size=(80, 24)) as pilot:
+            screen = FormScreen(["toolbox", "ssh"], sync)
+            await app.push_screen(screen)
+            await pilot.pause()
+
+            source, destination = [
+                widget.query_one(Input) for _, widget in screen.entries[:2]
+            ]
+            viewport = screen.query_one("#fields").region
+            assert source.region.y >= viewport.y
+            assert destination.region.bottom <= viewport.bottom
+            assert destination.region.y - source.region.bottom == 2
+            assert [label.content for label in list(screen.query(Label))[:2]] == [
+                "Source (required)",
+                "Destination (required)",
+            ]
+
+    run(scenario())
+
+
 def test_path_field_uses_path_input(tmp_path, monkeypatch):
     async def scenario():
         monkeypatch.chdir(tmp_path)

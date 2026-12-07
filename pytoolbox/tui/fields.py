@@ -76,6 +76,7 @@ class MultiField:
     is_path: bool = False
     dirs_only: bool = False
     is_remote_target: bool = False
+    required: bool = False
 
 
 FieldSpec = Union[TextField, ChoiceField, FlagField, CountField, MultiField]
@@ -98,6 +99,7 @@ def _build_argument_field(param: click.Argument) -> FieldSpec:
             is_path=is_path,
             dirs_only=dirs_only,
             is_remote_target=_is_remote_target(param.type),
+            required=param.required,
         )
 
     choices = getattr(param.type, "choices", None)
@@ -118,7 +120,11 @@ def _build_argument_field(param: click.Argument) -> FieldSpec:
 
 def _build_option_field(param: click.Option) -> Optional[FieldSpec]:
     opt = _preferred_opt(param.opts)
-    label = param.help.strip().splitlines()[0] if param.help else param.human_readable_name
+    is_remote_target = _is_remote_target(param.type)
+    if is_remote_target:
+        label = param.human_readable_name.replace("_", " ").capitalize()
+    else:
+        label = param.help.strip().splitlines()[0] if param.help else param.human_readable_name
 
     if param.is_flag:
         default_on = bool(param.default)
@@ -139,7 +145,8 @@ def _build_option_field(param: click.Option) -> Optional[FieldSpec]:
             opt=opt,
             is_path=is_path,
             dirs_only=dirs_only,
-            is_remote_target=_is_remote_target(param.type),
+            is_remote_target=is_remote_target,
+            required=param.required,
         )
 
     choices = getattr(param.type, "choices", None)
@@ -156,7 +163,7 @@ def _build_option_field(param: click.Option) -> Optional[FieldSpec]:
         password=bool(getattr(param, "hide_input", False)),
         is_path=is_path,
         dirs_only=dirs_only,
-        is_remote_target=_is_remote_target(param.type),
+        is_remote_target=is_remote_target,
     )
 
 

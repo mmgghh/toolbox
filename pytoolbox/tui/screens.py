@@ -197,9 +197,12 @@ class MultiInput(Widget):
         self.values: list = []
 
     def compose(self) -> ComposeResult:
-        yield Label(self.spec.label)
+        label = self.spec.label
+        if self.spec.required:
+            label += " (required)"
+        yield Label(label)
         if self.spec.is_remote_target:
-            yield RsyncTargetInput(placeholder="value, Enter to add", id="entry")
+            yield RsyncTargetInput(placeholder="Path or glob, Enter to add", id="entry")
         elif self.spec.is_path:
             yield PathInput(dirs_only=self.spec.dirs_only, placeholder="value, Enter to add", id="entry")
         else:
@@ -266,6 +269,8 @@ class FormScreen(Screen):
                 if spec is None:
                     continue
                 widget = _widget_for(spec)
+                if isinstance(param, click.Option) and isinstance(spec, (TextField, MultiField)) and spec.is_remote_target:
+                    widget.tooltip = param.help
                 self.entries.append((spec, widget))
                 if isinstance(widget, MultiInput):
                     yield widget
@@ -313,7 +318,9 @@ class FormScreen(Screen):
 def _widget_for(spec):
     if isinstance(spec, TextField):
         if spec.is_remote_target:
-            return RsyncTargetInput(value=spec.default, placeholder=spec.label, password=spec.password)
+            return RsyncTargetInput(
+                value=spec.default, placeholder="Local path or host:/remote/path", password=spec.password
+            )
         if spec.is_path:
             return PathInput(dirs_only=spec.dirs_only, value=spec.default, placeholder=spec.label, password=spec.password)
         return Input(value=spec.default, placeholder=spec.label, password=spec.password)

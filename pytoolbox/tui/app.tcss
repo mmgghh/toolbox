@@ -33,11 +33,13 @@ MultiInput > #values > Horizontal {
     height: auto;
 }
 
-PathInput {
+PathInput,
+RsyncTargetInput {
     height: auto;
 }
 
-PathInput > OptionList {
+PathInput > OptionList,
+RsyncTargetInput > OptionList {
     height: auto;
     max-height: 8;
 }
