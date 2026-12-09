@@ -7,6 +7,12 @@ This project follows [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- `toolbox schema` prints a versioned JSON catalog of Click commands, aliases,
+  arguments and options, including entries whose optional modules cannot load.
+- `toolbox doctor`, `toolbox where`, `toolbox calc`, `toolbox data tree` and
+  `toolbox data count` accept `--json` for machine-readable results.
+  `pycalc` and `pydata` expose the same flags in their standalone commands.
+
 - **`pydocx2md` reads a heading from its size when the document styled none.**
   A document written without heading styles still shows its structure the one
   way left: the title is bigger. A short line (up to 120 characters) that is

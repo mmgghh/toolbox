@@ -12,6 +12,17 @@ from pytoolbox.pydata import data_cli
 
 openpyxl = pytest.importorskip("openpyxl", reason="Excel support is an optional extra")
 
+
+def test_json_tree_reports_an_actionable_error_at_the_nesting_limit(runner):
+    deeply_nested = '{"field":' * 500 + '1' + '}' * 500
+    result = runner.invoke(data_cli, ["tree", "-", "--from", "json", "--json"], input=deeply_nested)
+    if result.exit_code == 0:
+        # A Python build with a higher recursion limit may serialize this tree.
+        return
+    assert result.stdout == ""
+    assert "Error:" in result.stderr
+    assert "--depth" in result.stderr
+
 USERS = [
     {"id": 1, "First Name": "ann", "age": 34, "tags": ["a", "b"], "active": True},
     {"id": 2, "First Name": "bob", "age": 28.5, "tags": [], "active": False, "note": "hi"},
@@ -154,6 +165,73 @@ def test_tree_depth_limits_the_descent(runner, tmp_path):
     output = run(runner, "tree", path, "--depth", "2").stdout
     assert "-- b" in output
     assert "-- c" not in output
+
+
+def test_tree_json_reports_the_inferred_source_and_field_counts(runner, api):
+    result = run(runner, "tree", api, "--json")
+    assert result.exit_code == 0
+    data = json.loads(result.stdout)
+    assert data["source"] == {
+        "origin": str(api),
+        "kind": "json",
+        "root": "data.users",
+        "delimiter": "",
+        "single": False,
+        "count": 3,
+    }
+    assert [field["name"] for field in data["fields"]] == [
+        "id", "First Name", "age", "tags", "active", "note",
+    ]
+    assert data["fields"][2] == {
+        "name": "age",
+        "type": "int|float",
+        "type_counts": {"int": 1, "float": 1, "null": 1},
+        "present": 3,
+        "nulls": 1,
+        "total": 3,
+        "nullable": True,
+        "children": [],
+    }
+    assert data["fields"][3]["type"] == "list[str]"
+    assert data["fields"][3]["children"] == []
+    assert data["fields"][-1]["present"] == 1
+    assert "Using --root data.users" in result.stderr
+
+
+@pytest.mark.parametrize(("depth", "item_children"), [(2, []), (3, ["نام.کالا"])])
+def test_tree_json_preserves_unicode_list_fields_and_depth(runner, depth, item_children):
+    result = run(
+        runner, "tree", "-", "--from", "json", "--json", "--depth", depth,
+        input='[{"اقلام": [{"نام.کالا": "سیب"}]}]',
+    )
+    assert result.exit_code == 0
+    data = json.loads(result.stdout)
+    assert data["source"]["origin"] == "stdin"
+    assert "اقلام" in result.stdout
+    (field,) = data["fields"]
+    assert field["name"] == "اقلام"
+    (item,) = field["children"]
+    assert item["name"] == "[]"
+    assert item["type_counts"] == {"object": 1}
+    assert [child["name"] for child in item["children"]] == item_children
+
+
+def test_tree_json_empty_object_has_no_fields(runner):
+    result = run(runner, "tree", "-", "--from", "json", "--json", input="{}")
+    assert result.exit_code == 0
+    data = json.loads(result.stdout)
+    assert data["source"]["single"] is True
+    assert data["source"]["count"] == 1
+    assert data["fields"] == []
+
+
+def test_tree_json_uses_the_selected_sheet(runner, multi_sheet):
+    result = run(runner, "tree", multi_sheet, "--sheet", "Notes", "--json")
+    assert result.exit_code == 0
+    data = json.loads(result.stdout)
+    assert data["source"]["kind"] == "excel"
+    assert data["source"]["count"] == 1
+    assert [field["name"] for field in data["fields"]] == ["ID", "Text"]
 
 
 # ── summary ─────────────────────────────────────────────────────────
@@ -512,6 +590,54 @@ def test_count_an_xlsx_without_sheet_lists_every_sheet(runner, tmp_path):
     assert result.exit_code == 0
     assert "Staff" in result.stdout and "2" in result.stdout
     assert "Empty" in result.stdout and "0" in result.stdout
+
+
+def test_count_json_applies_the_limit_and_keeps_source_notes_on_stderr(runner, api):
+    result = run(runner, "count", api, "--limit", 0, "--json")
+    assert result.exit_code == 0
+    assert json.loads(result.stdout) == {"count": 0}
+    assert "Using --root data.users" in result.stderr
+    assert "Stopped at --limit 0 of 3 records." in result.stderr
+
+
+def test_count_json_reads_ndjson_from_stdin(runner):
+    result = run(
+        runner, "count", "-", "--from", "json", "--json", input='{"a": 1}\n{"a": 2}\n',
+    )
+    assert result.exit_code == 0
+    assert json.loads(result.stdout) == {"count": 2}
+
+
+def test_count_json_for_a_workbook_includes_every_sheet(runner, multi_sheet):
+    workbook = openpyxl.load_workbook(multi_sheet)
+    workbook.create_sheet("خالی").append(["ID"])
+    workbook.save(multi_sheet)
+    workbook.close()
+    result = run(runner, "count", multi_sheet, "--json")
+    assert result.exit_code == 0
+    assert json.loads(result.stdout) == {
+        "count": 4,
+        "sheets": [
+            {"sheet": "Q1", "count": 2},
+            {"sheet": "Q2", "count": 1},
+            {"sheet": "Notes", "count": 1},
+            {"sheet": "خالی", "count": 0},
+        ],
+    }
+
+
+def test_count_json_for_a_selected_sheet_is_a_single_count(runner, multi_sheet):
+    result = run(runner, "count", multi_sheet, "--sheet", "Q2", "--json")
+    assert result.exit_code == 0
+    assert json.loads(result.stdout) == {"count": 1}
+
+
+@pytest.mark.parametrize("command", ["tree", "count"])
+def test_dataset_json_reports_invalid_input_only_on_stderr(runner, command):
+    result = run(runner, command, "-", "--from", "json", "--json", input="[]")
+    assert result.exit_code == 1
+    assert result.stdout == ""
+    assert "empty list" in result.stderr
 
 
 # ── head / tail ─────────────────────────────────────────────────────

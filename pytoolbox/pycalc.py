@@ -24,7 +24,8 @@ from typing import Any, Optional
 
 import click
 
-from pytoolbox.core.options import CONTEXT_SETTINGS, version_option
+from pytoolbox.core.console import emit_json
+from pytoolbox.core.options import CONTEXT_SETTINGS, json_option, version_option
 
 #: Operators, by the AST node that stands for them.
 BINARY_OPERATORS = {
@@ -225,7 +226,11 @@ def _evaluate_node(node: ast.AST, names: dict[str, Any]) -> Any:
             if function is None:
                 raise CalculationError(f"Unsupported comparison: {type(op).__name__}")
             right = _evaluate_node(right_node, names)
-            if not function(left, right):
+            try:
+                matches = function(left, right)
+            except TypeError as exc:
+                raise CalculationError(str(exc)) from exc
+            if not matches:
                 return False
             left = right
         return True
@@ -287,6 +292,31 @@ def format_result(value: Any, precision: int = DEFAULT_PRECISION, base: str = "d
     return text
 
 
+def _json_float(value: float) -> float | str:
+    return value if math.isfinite(value) else str(value)
+
+
+def _json_result(expression: str, value: Any, precision: int, base: str) -> dict:
+    try:
+        formatted = format_result(value, precision, base)
+    except ValueError as exc:
+        raise CalculationError(str(exc)) from exc
+
+    value_type = type(value).__name__
+    if isinstance(value, complex):
+        value = {"real": _json_float(value.real), "imag": _json_float(value.imag)}
+    elif isinstance(value, float):
+        value = _json_float(value)
+    elif type(value) is int and base != "dec":
+        # A non-decimal format can display integers above Python's limit
+        # for decimal conversion. Keep the exact value as hex in that case.
+        try:
+            str(value)
+        except ValueError:
+            value = hex(value)
+    return {"expression": expression, "type": value_type, "value": value, "formatted": formatted}
+
+
 # A leading minus is a negative number far more often than it is a typo for an
 # option, so `pycalc -2**2` has to work; unknown options are handed to the
 # parser as part of the expression. Known ones (-p, --base) still parse.
@@ -314,8 +344,9 @@ def format_result(value: Any, precision: int = DEFAULT_PRECISION, base: str = "d
     show_default=True,
     help="Significant digits for answers that are not whole. 17 shows the exact binary value.",
 )
+@json_option
 @version_option
-def calc_cli(expression: tuple[str, ...], caret: str, base: str, precision: int) -> None:
+def calc_cli(expression: tuple[str, ...], caret: str, base: str, precision: int, as_json: bool) -> None:
     """Evaluate an arithmetic EXPRESSION and print the answer.
 
     \b
@@ -343,12 +374,20 @@ def calc_cli(expression: tuple[str, ...], caret: str, base: str, precision: int)
     if expression:
         # Joined rather than taken one at a time, so `pycalc 2 + 3` works as
         # well as `pycalc '2 + 3'` once the shell has split it up.
-        click.echo(format_result(evaluate(" ".join(expression), caret), precision, base))
+        text = " ".join(expression)
+        value = evaluate(text, caret)
+        if as_json:
+            emit_json({"results": [_json_result(text, value, precision, base)]}, strict=True)
+        else:
+            click.echo(format_result(value, precision, base))
         return
 
     names: dict[str, Any] = {}
+    results = []
     interactive = sys.stdin.isatty()
     if interactive:
+        if as_json:
+            raise click.UsageError("--json requires an expression or piped input.")
         click.echo("Enter an expression per line; `ans` is the last answer. Ctrl-D or `quit` to stop.", err=True)
     for line in sys.stdin:
         line = line.strip()
@@ -366,7 +405,12 @@ def calc_cli(expression: tuple[str, ...], caret: str, base: str, precision: int)
                 continue
             raise
         names["ans"] = value
-        click.echo(format_result(value, precision, base))
+        if as_json:
+            results.append(_json_result(line, value, precision, base))
+        else:
+            click.echo(format_result(value, precision, base))
+    if as_json:
+        emit_json({"results": results}, strict=True)
 
 
 if __name__ == "__main__":  # pragma: no cover

@@ -55,6 +55,44 @@ def render(
     return f"{header(source, root)}\n\n{body}" if source else body
 
 
+def tree_payload(
+    root: SchemaNode,
+    source: RecordSource,
+    max_depth: Optional[int] = None,
+) -> dict:
+    """Return source metadata and an ordered hierarchy of inferred fields."""
+    return {
+        "source": {
+            "origin": source.origin,
+            "kind": source.kind,
+            "root": source.root,
+            "delimiter": source.delimiter,
+            "single": source.single,
+            "count": len(source),
+        },
+        "fields": _field_payloads(root, max_depth),
+    }
+
+
+def _field_payloads(node: SchemaNode, max_depth: Optional[int]) -> list[dict]:
+    child_depth = None if max_depth is None else max_depth - 1
+    return [
+        {
+            "name": child.name,
+            "type": child.type_label,
+            "type_counts": {value_type.value: count for value_type, count in child.type_counts.items()},
+            "present": child.present,
+            "nulls": child.nulls,
+            "total": child.total,
+            "nullable": child.nullable,
+            "children": (
+                _field_payloads(child, child_depth) if child_depth is None or child_depth > 0 else []
+            ),
+        }
+        for child in _visible_children(node)
+    ]
+
+
 def _collect(
     node: SchemaNode,
     rows: list[tuple[str, str, str, str]],

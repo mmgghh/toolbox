@@ -142,6 +142,53 @@ toolbox doctor
 Reports which Python packages, system tools and clipboard helpers are
 available on this machine, and what to install for the rest.
 
+## Automation and JSON
+
+```sh
+toolbox schema
+toolbox doctor --json
+toolbox where --json
+printf '%s\n' '2+2' 'ans*10' | toolbox calc --json
+printf '%s\n' '[{"id":1},{"id":2}]' | toolbox data tree - --from json --json
+printf '%s\n' '[{"id":1},{"id":2}]' | toolbox data count - --from json --json
+printf '%s\n' '[{"id":1},{"id":2}]' | toolbox data summary - --from json --format json
+```
+
+`toolbox schema` reports `schema_version`, `toolbox_version` and a list of
+`commands` sorted by `path`. Each path is an array of command words, such as
+`["toolbox", "data", "tree"]`. An explicit alias includes its canonical path
+in `alias_of`. Each entry has a description and lists of arguments and
+options. Parameter metadata includes types, choices where applicable,
+required and repeatable status, and literal defaults where available. Use
+`opts` and `secondary_opts` for option spellings. An entry with
+`"available": false` identifies a command whose module could not load.
+The flag describes metadata availability. Execution may require extras,
+platform tools, or permissions. For example, `toolbox tui` loads Textual
+when launched. Use `doctor` to check the local setup.
+
+| Invocation | JSON result |
+| --- | --- |
+| `doctor --json` | Toolbox and Python versions, platform, Termux status, Python package and system tool availability, window and clipboard support, shell completion command, and paths. |
+| `where --json` | Directory paths under `config`, `data`, `cache`, `runtime`, and `temp`. |
+| `calc --json` | A `results` array with the expression, typed value, and formatted answer for each calculation. See the [calculator guide](docs/pycalc.md#json-output). |
+| `data tree --json` | A `source` object and a hierarchy of `fields` with types and counts. See the [data guide](docs/pydata.md#tree--the-structure). |
+| `data count --json` | A `count` and, for a workbook read across all sheets, a `sheets` array of per-sheet counts. |
+| `data summary --format json` | An array of summary rows. Other commands that expose a `json` choice for `--format` retain their existing formats. |
+
+`schema` and the five `--json` modes write one UTF-8 JSON document to stdout
+on success. Isolated surrogate code points, such as those in paths with
+undecodable bytes, are escaped in the JSON string. Diagnostics go to stderr.
+Check the exit status before parsing stdout. Success is status 0, an
+operational error is generally 1, and Click usage errors are 2. `doctor`
+reports missing capabilities in its result and exits with status 0.
+
+For commands that expose `--dry-run`, use it to preview changes without
+writing them. `--yes` skips the confirmation where the command offers it and
+allows the operation to proceed. Commands using the shared confirmation
+helper take the default answer when stdin is non-interactive. For example,
+`data edit` defaults to declining an in-place rename in a script unless
+`--yes` is supplied.
+
 ## Termux
 
 For file, network, and document commands on Termux, install the system tools

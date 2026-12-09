@@ -12,12 +12,15 @@ make the whole umbrella fail when an optional dependency is missing).
 from __future__ import annotations
 
 import importlib
+from contextlib import redirect_stdout
 from typing import Optional
 
 import click
 
 from pytoolbox.core import clipboard, paths
-from pytoolbox.core.options import CONTEXT_SETTINGS, AliasedGroup, version_option
+from pytoolbox.core.catalog import MissingDependencyCommand, command_catalog
+from pytoolbox.core.console import emit_json
+from pytoolbox.core.options import CONTEXT_SETTINGS, AliasedGroup, json_option, version_option
 
 #: name -> (module, attribute, one-line description)
 SUBCOMMANDS: dict[str, tuple[str, str, str]] = {
@@ -53,27 +56,6 @@ def console_scripts() -> list[str]:
     return ["toolbox", *(f"py{name}" for name in sorted(SUBCOMMANDS))]
 
 
-class _MissingDependencyCommand(click.Command):
-    """Stand-in for a subcommand whose optional dependency is not installed.
-
-    Shell completion asks the group for *every* subcommand, so raising at import
-    time would take down completion for the whole umbrella -- including the
-    commands that do work, which is the opposite of what the lazy group is for.
-    This placeholder keeps the name listed and defers the error to the moment
-    someone actually runs it.
-    """
-
-    def __init__(self, name: str, description: str, exc: ImportError) -> None:
-        super().__init__(name, short_help=description)
-        self._exc = exc
-
-    def parse_args(self, ctx: click.Context, args: list[str]) -> list[str]:
-        raise click.ClickException(
-            f"`toolbox {self.name}` needs a dependency that is not installed: {self._exc}. "
-            f"Try `pip install 'pytoolbox[all]'`."
-        )
-
-
 class LazyGroup(AliasedGroup):
     """Resolves each subcommand's module only when that subcommand is invoked."""
 
@@ -92,7 +74,7 @@ class LazyGroup(AliasedGroup):
         try:
             module = importlib.import_module(module_name)
         except ImportError as exc:
-            return _MissingDependencyCommand(name, description, exc)
+            return MissingDependencyCommand(name, description, exc)
         command = getattr(module, attribute)
         command.short_help = description
         # Rename to the umbrella's alias so usage and error lines read
@@ -150,23 +132,47 @@ def toolbox() -> None:
 
 
 @toolbox.command()
-def doctor() -> None:
+def schema() -> None:
+    """Print a versioned JSON catalog of commands and their inputs."""
+    with redirect_stdout(click.get_text_stream("stderr")):
+        catalog = command_catalog(toolbox)
+    emit_json(catalog, strict=True)
+
+
+@toolbox.command()
+@json_option
+def doctor(as_json: bool) -> None:
     """Check which optional dependencies and system tools are available.
 
     \b
     Reports what works on this machine and what to install for the rest --
     useful on a fresh Termux setup where most system tools are absent.
     """
+    if as_json:
+        with redirect_stdout(click.get_text_stream("stderr")):
+            report = _doctor_report()
+        emit_json(report, strict=True)
+    else:
+        _print_doctor_report(_doctor_report())
+
+
+def _directory_paths() -> dict[str, str]:
+    return {
+        "config": str(paths.config_dir()),
+        "data": str(paths.data_dir()),
+        "cache": str(paths.cache_dir()),
+        "runtime": str(paths.runtime_dir()),
+    }
+
+
+def _doctor_report() -> dict:
     import shutil
     import sys
 
     from pytoolbox import __version__
+    from pytoolbox.core.activewindow import backend_hint, detect_backend, get_idle_seconds
 
-    click.echo(f"pytoolbox {__version__} on {sys.platform}, Python {sys.version.split()[0]}")
-    click.echo(f"Termux: {'yes' if paths.is_termux() else 'no'}")
-    click.echo("")
-
-    click.echo("Python packages")
+    python_packages = {}
     for module, purpose, extra in (
         ("click", "all commands", ""),
         ("requests", "pynet, pyfm extract-links, pymd2pdf", ""),
@@ -181,14 +187,17 @@ def doctor() -> None:
     ):
         try:
             importlib.import_module(module)
-            status = click.style("ok", fg="green")
         except ImportError:
-            hint = f"  (pip install 'pytoolbox[{extra}]')" if extra else ""
-            status = click.style("missing", fg="yellow") + hint
-        click.echo(f"  {module:<18} {status:<30} {purpose}")
+            available = False
+        else:
+            available = True
+        python_packages[module] = {
+            "available": available,
+            "purpose": purpose,
+            "install_hint": f"pip install 'pytoolbox[{extra}]'" if extra and not available else None,
+        }
 
-    click.echo("")
-    click.echo("System tools")
+    system_tools = {}
     for tool, purpose in (
         ("ssh", "pyssh tunnel / double-tunnel"),
         ("sshpass", "pyssh password authentication"),
@@ -206,40 +215,84 @@ def doctor() -> None:
         ("gdbus", "pytime auto watch (GNOME Wayland, with the Focused Window D-Bus extension)"),
     ):
         found = shutil.which(tool)
-        status = click.style("ok", fg="green") if found else click.style("missing", fg="yellow")
-        click.echo(f"  {tool:<18} {status:<30} {purpose}")
+        system_tools[tool] = {"available": found is not None, "path": found, "purpose": purpose}
+
+    window_backend = detect_backend()
+    clipboard_backend = clipboard.backend_name()
+    return {
+        "version": __version__,
+        "platform": sys.platform,
+        "python_version": sys.version.split()[0],
+        "termux": paths.is_termux(),
+        "python_packages": python_packages,
+        "system_tools": system_tools,
+        "window_tracking": {
+            "available": window_backend is not None,
+            "backend": window_backend,
+            "hint": backend_hint() if window_backend is None else None,
+            "idle_detection": get_idle_seconds() is not None,
+        },
+        "clipboard": {
+            "available": clipboard_backend != "none",
+            "backend": None if clipboard_backend == "none" else clipboard_backend,
+        },
+        "shell_completion": "toolbox completion",
+        "paths": _directory_paths(),
+    }
+
+
+def _availability_label(available: bool) -> str:
+    return click.style("ok", fg="green") if available else click.style("missing", fg="yellow")
+
+
+def _print_doctor_report(report: dict) -> None:
+    click.echo(f"pytoolbox {report['version']} on {report['platform']}, Python {report['python_version']}")
+    click.echo(f"Termux: {'yes' if report['termux'] else 'no'}")
+    click.echo("")
+
+    click.echo("Python packages")
+    for module, package in report["python_packages"].items():
+        status = _availability_label(package["available"])
+        if package["install_hint"]:
+            status += f"  ({package['install_hint']})"
+        click.echo(f"  {module:<18} {status:<30} {package['purpose']}")
+
+    click.echo("")
+    click.echo("System tools")
+    for tool, info in report["system_tools"].items():
+        status = _availability_label(info["available"])
+        click.echo(f"  {tool:<18} {status:<30} {info['purpose']}")
 
     click.echo("")
     click.echo("Window tracking (pytime auto)")
-    from pytoolbox.core.activewindow import backend_hint, detect_backend, get_idle_seconds
-
-    window_backend = detect_backend()
-    if window_backend:
-        click.echo(f"  {click.style('ok', fg='green')} using {window_backend}")
+    window = report["window_tracking"]
+    status = _availability_label(window["available"])
+    if window["available"]:
+        click.echo(f"  {status} using {window['backend']}")
     else:
-        click.echo(f"  {click.style('missing', fg='yellow')} -- {backend_hint()}")
-    idle_status = "ok" if get_idle_seconds() is not None else "unavailable"
-    idle_color = "green" if idle_status == "ok" else "yellow"
-    click.echo(f"  idle/AFK detection: {click.style(idle_status, fg=idle_color)} (X11 xprintidle, or GNOME)")
+        click.echo(f"  {status} -- {window['hint']}")
+    idle_status = (
+        click.style("ok", fg="green") if window["idle_detection"] else click.style("unavailable", fg="yellow")
+    )
+    click.echo(f"  idle/AFK detection: {idle_status} (X11 xprintidle, or GNOME)")
 
     click.echo("")
     click.echo("Clipboard")
-    backend = clipboard.backend_name()
-    if backend == "none":
-        click.echo(f"  {click.style('missing', fg='yellow')} -- pystr clipboard commands are unavailable")
+    clipboard_info = report["clipboard"]
+    status = _availability_label(clipboard_info["available"])
+    if clipboard_info["available"]:
+        click.echo(f"  {status} using {clipboard_info['backend']}")
     else:
-        click.echo(f"  {click.style('ok', fg='green')} using {backend}")
+        click.echo(f"  {status} -- pystr clipboard commands are unavailable")
 
     click.echo("")
     click.echo("Shell completion")
-    click.echo("  run `toolbox completion` and follow the instructions it prints")
+    click.echo(f"  run `{report['shell_completion']}` and follow the instructions it prints")
 
     click.echo("")
     click.echo("Paths")
-    click.echo(f"  config   {paths.config_dir()}")
-    click.echo(f"  data     {paths.data_dir()}")
-    click.echo(f"  cache    {paths.cache_dir()}")
-    click.echo(f"  runtime  {paths.runtime_dir()}")
+    for name, directory in report["paths"].items():
+        click.echo(f"  {name:<9}{directory}")
 
 
 @toolbox.command()
@@ -329,13 +382,16 @@ def completion(shell: Optional[str]) -> None:
 
 
 @toolbox.command("where")
-def where_command() -> None:
+@json_option
+def where_command(as_json: bool) -> None:
     """Print the directories pytoolbox reads and writes."""
-    click.echo(f"config:  {paths.config_dir()}")
-    click.echo(f"data:    {paths.data_dir()}")
-    click.echo(f"cache:   {paths.cache_dir()}")
-    click.echo(f"runtime: {paths.runtime_dir()}")
-    click.echo(f"temp:    {paths.temp_dir()}")
+    directories = {**_directory_paths(), "temp": str(paths.temp_dir())}
+    if as_json:
+        emit_json(directories, strict=True)
+        return
+    for name, directory in directories.items():
+        label = f"{name}:"
+        click.echo(f"{label:<9}{directory}")
 
 
 if __name__ == "__main__":  # pragma: no cover

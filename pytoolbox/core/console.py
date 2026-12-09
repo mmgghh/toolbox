@@ -93,9 +93,15 @@ def confirm(message: str, assume_yes: bool = False, default: bool = False) -> bo
     return click.confirm(message, default=default)
 
 
-def emit_json(payload: Any) -> None:
-    """Print ``payload`` as indented UTF-8 JSON on stdout."""
-    click.echo(json.dumps(payload, indent=2, ensure_ascii=False, default=str))
+def emit_json(payload: Any, *, strict: bool = False) -> None:
+    """Print indented JSON, optionally enforcing strict numbers and UTF-8 bytes."""
+    rendered = json.dumps(payload, indent=2, ensure_ascii=False, default=str, allow_nan=not strict)
+    if strict:
+        # A filename can contain undecodable bytes that Python stores as
+        # surrogate escapes. Keep them escaped in the JSON string.
+        click.echo(rendered.encode("utf-8", errors="backslashreplace"))
+    else:
+        click.echo(rendered)
 
 
 def dry_run_notice(enabled: bool) -> None:

@@ -71,6 +71,18 @@ The count is how many records held a real value at that path, so `1/3` on
 shows both — `int|str` is the plain explanation for why a column came out as
 `text`. `--depth N` stops the descent.
 
+Use `--json` to get the same hierarchy as a JSON document.
+
+```sh
+printf '%s\n' '[{"address":{"city":"Tehran"}}]' | pydata tree - --from json --json
+```
+
+The `source` object contains `origin`, `kind`, `root`, `delimiter`, `single`,
+and `count`. Each entry in `fields` has the original `name`, a `type` label,
+`type_counts`, the `present`, `nulls`, and `total` counts, a `nullable`
+boolean, and a `children` array. The arrays follow the text tree's field order
+and `--depth` setting. Source-selection notes go to stderr.
+
 ## `summary` — the statistics
 
 One row per top-level field. The `min`/`max`/`mean` triple is read according
@@ -208,6 +220,18 @@ Q2    | 0
 
 An empty sheet counts as `0` instead of failing, since counting is meant to
 survey a workbook, not load it.
+
+```sh
+printf '%s\n' '[{"id":1},{"id":2}]' | pydata count - --from json --json
+pydata count staff.xlsx --json
+```
+
+For one source, including a workbook with an explicit `--sheet`, the JSON
+shape is `{"count":2}`. Across a workbook, `count` is the sum and `sheets` is
+an array of objects with `sheet` and `count` in workbook order. Both
+`tree --json` and `count --json` write one JSON document to stdout on success.
+`summary`, `filter`, `head`, `tail`, and `keys` continue to accept
+`--format json` for tabular output.
 
 ## `head` / `tail` — the first or last N records
 

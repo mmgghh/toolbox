@@ -2,14 +2,33 @@
 
 from __future__ import annotations
 
+import json
 import os
 import stat
+import subprocess
+import sys
 from datetime import datetime, timezone
 
 import click
 import pytest
 
 from pytoolbox.core import console, fs, intervals, paths, tables
+
+
+def test_strict_json_is_utf8_under_an_alternate_stdout_encoding():
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            r"from pytoolbox.core.console import emit_json; emit_json({'key': '\u0633\udcff'}, strict=True)",
+        ],
+        env={**os.environ, "PYTHONIOENCODING": "utf-16"},
+        capture_output=True,
+        check=True,
+    )
+    assert b"\\udcff" in result.stdout
+    assert json.loads(result.stdout.decode("utf-8")) == {"key": "\u0633\udcff"}
+    assert result.stderr == b""
 
 # ── intervals ───────────────────────────────────────────────────────
 

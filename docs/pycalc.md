@@ -76,6 +76,26 @@ quit
 In a pipeline a bad line stops the run with a non-zero exit code; at an
 interactive prompt it prints the error and waits for the next line.
 
+## JSON output
+
+```sh
+toolbox calc --json '1/3' --precision 3
+printf '%s\n' '2+2' 'ans*10' | pycalc --json
+```
+
+`--json` emits one object with a `results` array. Each entry contains
+`expression`, `type` (`int`, `float`, `bool`, or `complex`), `value`, and
+`formatted`. The `formatted` string uses the usual precision and display
+base. A complex value is an object with `real` and `imag` components.
+Nonfinite numbers are represented as `"inf"`, `"-inf"`, or `"nan"` strings.
+If a whole answer exceeds Python's decimal conversion limit and a
+non-decimal display base was selected, its `value` is an exact hexadecimal
+string with `type` still set to `"int"`.
+
+Pass an expression or pipe one expression per line. An empty pipe yields
+`{"results":[]}`. If any expression fails, the command exits nonzero and
+writes the error to stderr before producing any JSON.
+
 ## What it will not do
 
 The expression is parsed with Python's own parser and then walked node by
@@ -93,4 +113,5 @@ outright rather than attempted: a power with more than 100,000 digits
     --caret power|xor    What ^ means (default: power)
     --base dec|hex|bin|oct   Base for whole answers (default: dec)
 -p, --precision N        Significant digits for the rest (default: 12)
+    --json               Print a JSON document with typed results
 ```

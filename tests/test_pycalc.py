@@ -2,8 +2,13 @@
 
 from __future__ import annotations
 
+import io
+import json
+import sys
+
 import pytest
 
+from pytoolbox.cli import toolbox
 from pytoolbox.pycalc import (
     CalculationError,
     calc_cli,
@@ -19,6 +24,13 @@ def value(expression: str, **kwargs):
 
 def shown(expression: str, **kwargs) -> str:
     return format_result(evaluate(expression), **kwargs)
+
+
+def test_json_invalid_comparison_reports_a_cli_error(runner):
+    result = runner.invoke(calc_cli, ["--json", "1j < 2"])
+    assert result.exit_code == 1
+    assert result.stdout == ""
+    assert "Error:" in result.stderr
 
 
 # ── arithmetic ──────────────────────────────────────────────────────
@@ -214,3 +226,117 @@ def test_cli_reports_a_bad_line_from_a_pipe(runner):
     result = runner.invoke(calc_cli, input="2+2\nbad+\n")
     assert result.exit_code != 0
     assert result.stdout.startswith("4")
+
+
+@pytest.mark.parametrize(("command", "prefix"), [(toolbox, ["calc"]), (calc_cli, [])])
+def test_cli_json_accepts_negative_arguments(command, prefix, runner):
+    result = runner.invoke(command, [*prefix, "-2**2", "--json"])
+    assert result.exit_code == 0, result.output
+    assert result.stderr == ""
+    assert json.loads(result.stdout) == {
+        "results": [{"expression": "-2**2", "type": "int", "value": -4, "formatted": "-4"}]
+    }
+
+
+@pytest.mark.parametrize(
+    ("args", "expected"),
+    [
+        (["255", "--base", "hex"], {"type": "int", "value": 255, "formatted": "0xff"}),
+        (["2^10", "--caret", "xor"], {"type": "int", "value": 8, "formatted": "8"}),
+        (["1/3", "-p", "3"], {"type": "float", "value": 0.3333333333333333, "formatted": "0.333"}),
+    ],
+)
+def test_cli_json_uses_calculator_options(args, expected, runner):
+    result = runner.invoke(calc_cli, ["--json", *args])
+    assert result.exit_code == 0, result.output
+    assert json.loads(result.stdout) == {"results": [{"expression": args[0], **expected}]}
+
+
+def test_cli_json_preserves_ans_and_native_booleans(runner):
+    result = runner.invoke(toolbox, ["calc", "--json"], input="2+2\n\n# skip\nans == 4\nquit\n99\n")
+    assert result.exit_code == 0, result.output
+    payload = json.loads(result.stdout)
+    assert payload == {
+        "results": [
+            {"expression": "2+2", "type": "int", "value": 4, "formatted": "4"},
+            {"expression": "ans == 4", "type": "bool", "value": True, "formatted": "True"},
+        ]
+    }
+    assert payload["results"][1]["value"] is True
+
+
+@pytest.mark.parametrize(
+    ("expression", "value_type", "expected", "formatted"),
+    [
+        ("2+3j", "complex", {"real": 2.0, "imag": 3.0}, "(2+3j)"),
+        ("1e309j", "complex", {"real": 0.0, "imag": "inf"}, "infj"),
+        ("inf", "float", "inf", "inf"),
+        ("-inf", "float", "-inf", "-inf"),
+        ("nan", "float", "nan", "nan"),
+    ],
+)
+def test_cli_json_represents_special_numbers(expression, value_type, expected, formatted, runner):
+    result = runner.invoke(calc_cli, ["--json", expression])
+    assert result.exit_code == 0, result.output
+    assert json.loads(result.stdout) == {
+        "results": [{"expression": expression, "type": value_type, "value": expected, "formatted": formatted}]
+    }
+
+
+@pytest.mark.parametrize("base", ["bin", "dec"])
+def test_cli_json_handles_integers_beyond_decimal_conversion_limit(base, runner):
+    if not hasattr(sys, "set_int_max_str_digits"):
+        pytest.skip("Python has no decimal integer conversion limit")
+    previous_limit = sys.get_int_max_str_digits()
+    try:
+        sys.set_int_max_str_digits(640)
+        result = runner.invoke(calc_cli, ["--json", "--base", base, "2**2200"])
+    finally:
+        sys.set_int_max_str_digits(previous_limit)
+
+    if base == "bin":
+        assert result.exit_code == 0, result.output
+        row = json.loads(result.stdout)["results"][0]
+        assert row["type"] == "int"
+        assert row["value"] == "0x1" + "0" * 550
+        assert row["formatted"] == "0b1" + "0" * 2200
+    else:
+        assert result.exit_code == 1
+        assert result.stdout == ""
+        assert "integer string conversion" in result.stderr
+
+
+def test_cli_json_empty_pipe_has_no_results(runner):
+    result = runner.invoke(calc_cli, ["--json"], input="")
+    assert result.exit_code == 0, result.output
+    assert json.loads(result.stdout) == {"results": []}
+
+
+@pytest.mark.parametrize(
+    ("args", "input_text", "error"),
+    [
+        (["1/0"], None, "Division by zero"),
+        ([], "2+2\nbad+\n", "Could not read"),
+        (["--base", "hex"], "2+2\n1/3\n", "needs a whole number"),
+    ],
+)
+def test_cli_json_errors_leave_stdout_empty(args, input_text, error, runner):
+    result = runner.invoke(calc_cli, ["--json", *args], input=input_text)
+    assert result.exit_code == 1
+    assert result.stdout == ""
+    assert error in result.stderr
+
+
+def test_cli_json_requires_a_pipe_or_expression(monkeypatch, capsys):
+    class TerminalInput(io.StringIO):
+        def isatty(self):
+            return True
+
+    monkeypatch.setattr("sys.stdin", TerminalInput())
+    with pytest.raises(SystemExit) as exc:
+        calc_cli.main(["--json"], prog_name="pycalc")
+
+    assert exc.value.code == 2
+    output = capsys.readouterr()
+    assert output.out == ""
+    assert "expression or piped input" in output.err

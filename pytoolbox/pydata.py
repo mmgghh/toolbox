@@ -31,6 +31,7 @@ from pytoolbox.core.options import (
     dry_run_option,
     encoding_options,
     format_option,
+    json_option,
     version_option,
     yes_option,
 )
@@ -145,8 +146,9 @@ def data_cli() -> None:
 @click.argument("path", type=click.Path(path_type=Path, allow_dash=True))
 @source_options
 @click.option("--depth", type=int, default=None, help="Stop descending after N levels.")
+@json_option
 def tree(
-    path, root, kind, sheet, delimiter, encoding, errors, raw_names, no_infer, limit, depth
+    path, root, kind, sheet, delimiter, encoding, errors, raw_names, no_infer, limit, depth, as_json
 ) -> None:
     """Draw the structure of the data: keys, types and how often each occurs.
 
@@ -158,7 +160,13 @@ def tree(
     """
     source = _load(path, kind, root, sheet, delimiter, encoding, errors, no_infer, limit)
     root_node, _ = _analyze(source, raw_names)
-    click.echo(render.render(root_node, source, max_depth=depth))
+    if as_json:
+        try:
+            console.emit_json(render.tree_payload(root_node, source, max_depth=depth), strict=True)
+        except RecursionError as exc:
+            raise click.ClickException("The schema is too deeply nested for JSON. Set --depth to a lower value.") from exc
+    else:
+        click.echo(render.render(root_node, source, max_depth=depth))
 
 
 @data_cli.command()
@@ -469,8 +477,9 @@ def convert(
 @data_cli.command()
 @click.argument("path", type=click.Path(path_type=Path, allow_dash=True))
 @source_options
+@json_option
 def count(
-    path, root, kind, sheet, delimiter, encoding, errors, raw_names, no_infer, limit
+    path, root, kind, sheet, delimiter, encoding, errors, raw_names, no_infer, limit, as_json
 ) -> None:
     """Print how many rows or objects the data has.
 
@@ -487,7 +496,10 @@ def count(
     if resolved_kind == "excel" and sheet is None and str(path) != "-":
         counts = readers.count_excel_sheets(path)
         rows = [{"sheet": name, "count": total} for name, total in counts.items()]
-        console.result(tables.render_table(rows, ["sheet", "count"]))
+        if as_json:
+            console.emit_json({"count": sum(counts.values()), "sheets": rows}, strict=True)
+        else:
+            console.result(tables.render_table(rows, ["sheet", "count"]))
         return
 
     total, notes = sources.count(
@@ -502,7 +514,10 @@ def count(
     )
     for note in notes:
         console.info(note)
-    console.result(console.plural(total, "record"))
+    if as_json:
+        console.emit_json({"count": total}, strict=True)
+    else:
+        console.result(console.plural(total, "record"))
 
 
 #: Suffixes read line by line instead of parsed as one JSON document.

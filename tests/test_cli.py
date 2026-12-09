@@ -3,7 +3,11 @@
 from __future__ import annotations
 
 import importlib
+import json
+import shutil
+import sys
 
+import click
 import pytest
 from click.shell_completion import ShellComplete
 from click.testing import CliRunner
@@ -86,6 +90,122 @@ def test_umbrella_prefix_matching(runner):
     assert result.exit_code == 0, result.output
 
 
+def test_schema_describes_registered_commands_and_parameters(runner):
+    result = runner.invoke(toolbox, ["schema"])
+    assert result.exit_code == 0, result.output
+    assert result.stderr == ""
+    catalog = json.loads(result.stdout)
+    assert catalog["schema_version"] == 1
+    assert catalog["toolbox_version"] == __version__
+    entries = catalog["commands"]
+    paths = [tuple(entry["path"]) for entry in entries]
+    assert paths == sorted(set(paths))
+    commands = {tuple(entry["path"]): entry for entry in entries}
+    assert commands["toolbox", "jdate", "now"]["alias_of"] == ["toolbox", "jdate", "current"]
+    assert commands["toolbox", "schema"]["available"] is True
+    tree = commands["toolbox", "data", "tree"]
+    assert "structure of the data" in tree["description"]
+    path = tree["arguments"][0]
+    assert path["name"] == "path"
+    assert path["required"] is True
+    assert path["type"]["name"] == "path"
+    options = {param["name"]: param for param in tree["options"]}
+    assert options["kind"]["opts"] == ["--from"]
+    assert "json" in options["kind"]["type"]["choices"]
+    assert options["encoding"]["default"] == "utf-8"
+    assert options["as_json"]["is_flag"] is True
+    assert set(options["help"]["opts"]) == {"-h", "--help"}
+    calc = commands["toolbox", "calc"]
+    assert calc["arguments"][0]["nargs"] == -1
+    assert calc["arguments"][0]["repeatable"] is True
+    duplicates = commands["toolbox", "fm", "duplicates"]
+    assert next(param for param in duplicates["options"] if "--extension" in param["opts"])["repeatable"]
+    assert runner.invoke(toolbox, ["schema"]).stdout == result.stdout
+
+
+def test_schema_reads_metadata_without_running_callbacks_or_exposing_hidden_inputs(runner, monkeypatch):
+    def fail(*args, **kwargs):
+        pytest.fail("Catalog discovery ran a command, callback, or default")
+
+    @click.group()
+    @click.option("--callback", callback=fail)
+    @click.option("--factory", default=fail)
+    @click.option("--from-env", envvar="TOOLBOX_TEST_SECRET")
+    @click.option("--hidden", default="hidden option value", hidden=True)
+    def visible(**kwargs):
+        fail()
+
+    @visible.command(hidden=True)
+    def private():
+        fail()
+
+    monkeypatch.setitem(toolbox.commands, "visible", visible)
+    monkeypatch.setenv("TOOLBOX_TEST_SECRET", "env secret value")
+    result = runner.invoke(toolbox, ["schema"])
+    assert result.exit_code == 0, result.output
+    assert "env secret value" not in result.stdout
+    assert "hidden option value" not in result.stdout
+    commands = {tuple(entry["path"]): entry for entry in json.loads(result.stdout)["commands"]}
+    assert ("toolbox", "visible", "private") not in commands
+    options = {param["name"]: param for param in commands["toolbox", "visible"]["options"]}
+    assert "default" not in options["factory"]
+    assert "default" not in options["from_env"]
+    assert "hidden" not in options
+
+
+def test_schema_keeps_unavailable_commands_and_routes_import_output_to_stderr(runner, monkeypatch):
+    real_import = importlib.import_module
+
+    def fake_import(name, *args, **kwargs):
+        if name == "pytoolbox.pymd2pdf":
+            print("optional import notice")
+            raise ImportError("No module named 'fpdf'")
+        return real_import(name, *args, **kwargs)
+
+    monkeypatch.setattr("pytoolbox.cli.importlib.import_module", fake_import)
+    result = runner.invoke(toolbox, ["schema"])
+    assert result.exit_code == 0, result.output
+    commands = {tuple(entry["path"]): entry for entry in json.loads(result.stdout)["commands"]}
+    missing = commands["toolbox", "md2pdf"]
+    assert missing["available"] is False
+    assert missing["description"] == "Markdown to PDF (pymd2pdf)"
+    assert missing["arguments"] == missing["options"] == []
+    assert commands["toolbox", "data", "tree"]["available"] is True
+    assert "optional import notice" in result.stderr
+
+
+def test_schema_omits_masked_option_defaults(runner, monkeypatch):
+    @click.command()
+    @click.option("--token", hide_input=True, default="masked token value")
+    def example(token):
+        pass
+
+    monkeypatch.setitem(toolbox.commands, "example", example)
+    result = runner.invoke(toolbox, ["schema"])
+    assert result.exit_code == 0, result.output
+    commands = {tuple(entry["path"]): entry for entry in json.loads(result.stdout)["commands"]}
+    option = next(option for option in commands["toolbox", "example"]["options"] if option["name"] == "token")
+    assert option["opts"] == ["--token"]
+    assert "default" not in option
+    assert "masked token value" not in result.stdout
+
+
+def test_schema_help_keeps_optional_modules_lazy(runner, monkeypatch):
+    real_import = importlib.import_module
+    optional_modules = {module for module, _, _ in SUBCOMMANDS.values()}
+
+    def fake_import(name, *args, **kwargs):
+        if name in optional_modules:
+            pytest.fail(f"Help loaded optional command module {name}")
+        return real_import(name, *args, **kwargs)
+
+    monkeypatch.setattr("pytoolbox.cli.importlib.import_module", fake_import)
+    for args in (["--help"], ["schema", "--help"]):
+        result = runner.invoke(toolbox, args)
+        assert result.exit_code == 0, result.output
+        assert "schema" in result.stdout
+
+
 def test_doctor_reports_environment(runner):
     result = runner.invoke(toolbox, ["doctor"])
     assert result.exit_code == 0, result.output
@@ -94,11 +214,84 @@ def test_doctor_reports_environment(runner):
     assert "Clipboard" in result.output
 
 
+def test_doctor_json_reports_available_and_missing_capabilities(runner, tmp_path, monkeypatch):
+    real_import = importlib.import_module
+
+    def import_without_fpdf(name, *args, **kwargs):
+        if name == "fpdf":
+            raise ImportError("No module named 'fpdf'")
+        return real_import(name, *args, **kwargs)
+
+    ssh_path = str(tmp_path / "bin" / "ssh")
+    monkeypatch.setattr(importlib, "import_module", import_without_fpdf)
+    monkeypatch.setattr(shutil, "which", lambda name: ssh_path if name == "ssh" else None)
+    monkeypatch.setattr("pytoolbox.cli.clipboard.backend_name", lambda: "none")
+    monkeypatch.setenv("PREFIX", "/data/data/com.termux/files/usr")
+    monkeypatch.setenv("PYTOOLBOX_HOME", str(tmp_path))
+
+    result = runner.invoke(toolbox, ["doctor", "--json"], color=True)
+
+    assert result.exit_code == 0, result.output
+    assert result.stderr == ""
+    report = json.loads(result.stdout)
+    assert report["version"] == __version__
+    assert report["platform"] == sys.platform
+    assert report["python_version"] == sys.version.split()[0]
+    assert report["termux"] is True
+    assert report["python_packages"]["click"]["available"] is True
+    assert report["python_packages"]["fpdf"]["available"] is False
+    assert report["python_packages"]["fpdf"]["install_hint"] == "pip install 'pytoolbox[pdf]'"
+    assert report["system_tools"]["ssh"]["available"] is True
+    assert report["system_tools"]["ssh"]["path"] == ssh_path
+    assert report["system_tools"]["rsync"]["available"] is False
+    assert report["system_tools"]["rsync"]["path"] is None
+    assert report["window_tracking"]["available"] is False
+    assert report["window_tracking"]["idle_detection"] is False
+    assert report["clipboard"] == {"available": False, "backend": None}
+    assert report["paths"]["config"] == str(tmp_path / "config")
+    assert report["paths"]["runtime"] == str(tmp_path / "run")
+
+
+def test_doctor_json_sends_import_output_to_stderr(runner, monkeypatch):
+    real_import = importlib.import_module
+
+    def noisy_import(name, *args, **kwargs):
+        if name == "fpdf":
+            print("optional package notice")
+        return real_import(name, *args, **kwargs)
+
+    monkeypatch.setattr(importlib, "import_module", noisy_import)
+
+    result = runner.invoke(toolbox, ["doctor", "--json"])
+
+    assert result.exit_code == 0, result.output
+    assert json.loads(result.stdout)["version"] == __version__
+    assert "optional package notice" in result.stderr
+
+
 def test_where_lists_directories(runner, tmp_path, monkeypatch):
     monkeypatch.setenv("PYTOOLBOX_HOME", str(tmp_path / "home"))
     result = runner.invoke(toolbox, ["where"])
     assert result.exit_code == 0
     assert str(tmp_path / "home") in result.output
+
+
+def test_where_json_reports_overridden_paths(runner, tmp_path, monkeypatch):
+    root = tmp_path / "custom home"
+    monkeypatch.setenv("PYTOOLBOX_HOME", str(root))
+    monkeypatch.setattr("pytoolbox.core.paths.temp_dir", lambda: tmp_path / "temp")
+
+    result = runner.invoke(toolbox, ["where", "--json"])
+
+    assert result.exit_code == 0, result.output
+    assert result.stderr == ""
+    assert json.loads(result.stdout) == {
+        "config": str(root / "config"),
+        "data": str(root / "data"),
+        "cache": str(root / "cache"),
+        "runtime": str(root / "run"),
+        "temp": str(tmp_path / "temp"),
+    }
 
 
 def test_unknown_subcommand_is_reported(runner):
