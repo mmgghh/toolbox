@@ -145,7 +145,7 @@ available on this machine, and what to install for the rest.
 ## Automation and JSON
 
 ```sh
-toolbox schema
+toolbox schema data count --compact
 toolbox doctor --json
 toolbox where --json
 printf '%s\n' '2+2' 'ans*10' | toolbox calc --json
@@ -165,6 +165,13 @@ required and repeatable status, and literal defaults where available. Use
 The flag describes metadata availability. Execution may require extras,
 platform tools, or permissions. For example, `toolbox tui` loads Textual
 when launched. Use `doctor` to check the local setup.
+
+Pass exact command words for a focused lookup: `toolbox schema data count`.
+The same JSON envelope then contains one entry. A group entry lists its
+immediate `subcommands`. Selected commands include an `automation` object
+with formats, prerequisites and side effects; no entry means those details
+aren't documented there. Add `--compact` for one-line JSON. Bare
+`toolbox schema` still returns the complete catalog.
 
 | Invocation | JSON result |
 | --- | --- |
@@ -188,6 +195,21 @@ allows the operation to proceed. Commands using the shared confirmation
 helper take the default answer when stdin is non-interactive. For example,
 `data edit` defaults to declining an in-place rename in a script unless
 `--yes` is supplied.
+
+## For terminal agents
+
+The [Toolbox Local skill](skills/toolbox-local/SKILL.md) covers extracting Word
+review comments, local JSON/CSV inspection, and Jalali date conversion. After
+installing Toolbox from this checkout, copy the `skills/toolbox-local` folder
+to `.agents/skills/` in a Codex project or `.claude/skills/` in a Claude Code
+project. Create the destination directory if it is missing. Both clients use
+the same `SKILL.md`.
+
+For safe Word conversion, use `toolbox docx2md reviewed.docx --stdout` for
+Markdown and comments without writing files or extracting images. For file
+output, choose a new path; replacing existing Markdown or image assets
+requires `--overwrite`. For Markdown-to-HTML/PDF conversion on private
+inputs, pass `--offline` to skip the Mermaid web rendering fallback.
 
 ## Termux
 

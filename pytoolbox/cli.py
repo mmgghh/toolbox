@@ -74,7 +74,8 @@ class LazyGroup(AliasedGroup):
         try:
             module = importlib.import_module(module_name)
         except ImportError as exc:
-            return MissingDependencyCommand(name, description, exc)
+            extra = "pdf" if name == "md2pdf" and exc.name in (None, "fpdf", "PIL") else None
+            return MissingDependencyCommand(name, description, exc, extra)
         command = getattr(module, attribute)
         command.short_help = description
         # Rename to the umbrella's alias so usage and error lines read
@@ -132,11 +133,17 @@ def toolbox() -> None:
 
 
 @toolbox.command()
-def schema() -> None:
-    """Print a versioned JSON catalog of commands and their inputs."""
+@click.argument("command", nargs=-1)
+@click.option("--compact", is_flag=True, help="Write single-line JSON.")
+def schema(command: tuple[str, ...], compact: bool) -> None:
+    """Print a versioned JSON catalog or look up a single command.
+
+    Use the exact command words, excluding `toolbox`, to avoid dumping the
+    full catalog. For example: `toolbox schema data count --compact`.
+    """
     with redirect_stdout(click.get_text_stream("stderr")):
-        catalog = command_catalog(toolbox)
-    emit_json(catalog, strict=True)
+        catalog = command_catalog(toolbox, command)
+    emit_json(catalog, strict=True, compact=compact)
 
 
 @toolbox.command()
@@ -179,11 +186,12 @@ def _doctor_report() -> dict:
         ("fpdf", "pymd2pdf", "pdf"),
         ("PIL", "pymd2pdf images", "pdf"),
         ("pypdf", "pypdf2md", "pdf2md"),
-        ("openpyxl", "pytime --format excel", "excel"),
+        ("openpyxl", "XLSX input and output", "excel"),
         ("arabic_reshaper", "Persian shaping in pymd2pdf", "rtl"),
         ("bidi", "Persian shaping in pymd2pdf", "rtl"),
         ("socks", "SOCKS proxy checks in pyssh", "socks"),
         ("textual", "toolbox tui", "tui"),
+        ("keyring", "SSH passwords in the OS keyring", "secrets"),
     ):
         try:
             importlib.import_module(module)
@@ -194,7 +202,7 @@ def _doctor_report() -> dict:
         python_packages[module] = {
             "available": available,
             "purpose": purpose,
-            "install_hint": f"pip install 'pytoolbox[{extra}]'" if extra and not available else None,
+            "install_hint": f"From the Toolbox checkout: python -m pip install '.[{extra}]'" if extra and not available else None,
         }
 
     system_tools = {}
@@ -323,7 +331,7 @@ def tui() -> None:
     except ImportError as exc:
         raise click.ClickException(
             f"`toolbox tui` needs a dependency that is not installed: {exc}. "
-            f"Try `pip install 'pytoolbox[tui]'`."
+            "From the Toolbox checkout, run `python -m pip install '.[tui]'`."
         ) from exc
 
     from pytoolbox.tui import run_tui

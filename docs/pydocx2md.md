@@ -9,11 +9,24 @@ pydocx2md spec.docx -o notes.md
 pydocx2md a.docx b.docx -d ./md       # one .md per input
 pydocx2md spec.docx --no-comments     # body only
 pydocx2md scan.docx --no-images -q
+pydocx2md reviewed.docx --stdout     # Markdown and comments only
 ```
 
 Plenty of tools turn a Word file into Markdown. This one keeps the review
 conversation: every comment gets a numbered marker at the text it was written
 about, and the thread is quoted under the paragraph or table that holds it.
+
+## Unattended conversion
+
+`--stdout` takes one input and prints only Markdown, including comments
+unless `--no-comments` is set. Embedded images are omitted, including their
+links. This mode does not write any files and cannot be combined with
+`--output`, `--output-dir`, or `--overwrite`.
+
+For file output, existing Markdown and extracted images are protected.
+Choose a new destination or opt in with `--overwrite`. Output collisions
+are checked before the batch writes anything. Symbolic links at output file
+paths and output paths pointing to an input are refused.
 
 ## Comments
 

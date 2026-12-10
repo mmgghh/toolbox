@@ -107,7 +107,7 @@ def write_excel(path: Path, rows: Sequence[dict], headers: Sequence[str]) -> Non
         from openpyxl import Workbook
     except ImportError as exc:
         raise click.ClickException(
-            "Excel output needs openpyxl. Install it with `pip install 'pytoolbox[excel]'`, "
+            "Excel output needs openpyxl. Install it with `python -m pip install '.[excel]'`, "
             "or use --format csv / markdown / json instead."
         ) from exc
 

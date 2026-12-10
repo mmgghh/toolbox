@@ -70,7 +70,9 @@ jobs:
           cache: pip
       # A bare install is what Termux users get; every command except
       # pymd2pdf must still start.
-      - run: pip install -e .
+      - run: pip install .
+      - name: Smoke test installed agent workflows
+        run: python -m tests.smoke_agent_cli
       - name: Smoke test the core commands
         run: |
           toolbox --version

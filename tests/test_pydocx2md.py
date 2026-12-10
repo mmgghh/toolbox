@@ -229,10 +229,10 @@ def test_a_threaded_reply_is_nested_under_its_parent(runner, tmp_path):
     assert "**[2]**" not in out
 
 
-def test_an_existing_output_file_is_overwritten(runner, tmp_path):
+def test_an_existing_output_file_is_overwritten_with_explicit_permission(runner, tmp_path):
     source = build_docx(tmp_path / "a.docx", para("new"))
     (tmp_path / "a.md").write_text("stale", encoding="utf-8")
-    result = runner.invoke(docx2md_cli, [str(source)])
+    result = runner.invoke(docx2md_cli, [str(source), "--overwrite"])
     assert result.exit_code == 0, result.output
     assert (tmp_path / "a.md").read_text(encoding="utf-8") == "new\n"
 
@@ -244,3 +244,49 @@ def test_an_encrypted_document_says_so(runner, tmp_path):
     result = runner.invoke(docx2md_cli, [str(path)])
     assert result.exit_code != 0
     assert "password" in result.stderr
+
+
+def test_image_conflict_leaves_no_markdown_then_explicit_overwrite_succeeds(runner, tmp_path):
+    source = build_docx(
+        tmp_path / "doc.docx",
+        para(runs=DRAWING),
+        parts={"word/_rels/document.xml.rels": IMAGE_RELS, "word/media/image1.png": PNG},
+    )
+    assets = tmp_path / "doc.assets"
+    assets.mkdir()
+    target = assets / "image1.png"
+    target.write_bytes(b"old image")
+    result = runner.invoke(docx2md_cli, [str(source)])
+    assert result.exit_code == 1
+    assert "--overwrite" in result.stderr
+    assert not source.with_suffix(".md").exists()
+    assert target.read_bytes() == b"old image"
+
+    result = runner.invoke(docx2md_cli, [str(source), "--overwrite"])
+    assert result.exit_code == 0, result.output
+    assert target.read_bytes() == PNG
+
+
+def test_stdout_omits_image_links_and_does_not_extract_assets(runner, tmp_path):
+    source = build_docx(
+        tmp_path / "doc.docx",
+        para("متن") + para(runs=DRAWING),
+        parts={"word/_rels/document.xml.rels": IMAGE_RELS, "word/media/image1.png": PNG},
+    )
+    result = runner.invoke(docx2md_cli, [str(source), "--stdout"])
+    assert result.exit_code == 0, result.output
+    assert result.stdout == "متن\n"
+    assert result.stderr == ""
+    assert list(tmp_path.iterdir()) == [source]
+
+
+def test_batch_rejects_duplicate_destination_even_with_overwrite(runner, tmp_path):
+    first = build_docx(tmp_path / "same.docx", para("First"))
+    subdir = tmp_path / "other"
+    subdir.mkdir()
+    second = build_docx(subdir / "same.docx", para("Second"))
+    out = tmp_path / "out"
+    result = runner.invoke(docx2md_cli, [str(first), str(second), "-d", str(out), "--overwrite"])
+    assert result.exit_code == 1
+    assert "Multiple outputs" in result.stderr
+    assert not out.exists()

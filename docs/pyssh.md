@@ -79,7 +79,7 @@ pyssh hosts --tag prod
 | `keyring` | the OS keyring | whenever a backend works |
 | `plaintext` | the 0600 `ssh.json` | only with `--insecure-plaintext` |
 
-The keyring needs the extra: `pip install 'pytoolbox[secrets]'`.
+Install the keyring extra from the Toolbox checkout: `python -m pip install '.[secrets]'`.
 
 **Termux.** There is no keyring backend on Termux — `keyring`'s Linux backend
 is D-Bus SecretService, which Termux does not run, and `termux-keystore`
@@ -120,7 +120,7 @@ exit.
 
 `--reconnect` checks connectivity through the proxy every 15 seconds and
 rebuilds the tunnel when the check fails. It needs the `socks` extra
-(`pip install 'pytoolbox[socks]'`). To test whether a *specific* site is
+(from the Toolbox checkout, `python -m pip install '.[socks]'`). To test whether a *specific* site is
 reachable, point `--check-url` at it.
 
 **Host keys.** When a password is used, `tunnel` refuses to connect to a host

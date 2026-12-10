@@ -249,4 +249,4 @@ stderr and the rest still convert, with a non-zero exit code at the end.
 | `is not a PDF file` | No PDF structure at that path, or the file is damaged |
 | `is password-protected` | Retry with `--password` |
 | `has no text layer (looks scanned)` | OCR it first: `ocrmypdf in.pdf out.pdf` |
-| `needs the pdf2md extra` | `pip install 'pytoolbox[pdf2md]'` |
+| `needs the pdf2md extra` | From the Toolbox checkout: `python -m pip install '.[pdf2md]'` |

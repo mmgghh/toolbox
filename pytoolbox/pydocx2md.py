@@ -31,43 +31,105 @@ from pytoolbox.docx.styles import load_styles
 ASSETS_SUFFIX = ".assets"
 
 
-def convert(
-    source: Path,
-    destination: Path,
-    include_comments: bool = True,
-    include_images: bool = True,
-) -> list[Path]:
-    """Convert one document, returning every path written."""
+class _OutputConflict(click.ClickException):
+    """An output conflict must stop the batch before anything is written."""
+
+
+def _render_document(
+    source: Path, include_comments: bool, assets_dir: Optional[Path] = None,
+) -> tuple[str, dict[Path, bytes]]:
     pkg = open_docx(source)
     numbering = load_numbering(pkg)
     blocks = parse_document(pkg, numbering, load_styles(pkg))
     comments = load_comments(pkg) if include_comments else {}
     notes = load_notes(pkg)
 
-    assets_name = destination.stem + ASSETS_SUFFIX
-    images = _images_in(blocks) if include_images else []
-    options = RenderOptions(
-        comments=include_comments,
-        assets_dir=assets_name if images else None,
-    )
-
-    text = render(blocks, comments, notes=notes, options=options)
-    destination.parent.mkdir(parents=True, exist_ok=True)
-    destination.write_text(text, encoding="utf-8")
-    written = [destination]
-
-    if images:
-        assets = destination.parent / assets_name
-        assets.mkdir(parents=True, exist_ok=True)
-        for part_name in images:
+    assets = {}
+    if assets_dir is not None:
+        for part_name in _images_in(blocks):
             data = pkg.media(part_name)
             if data is None:
                 continue
-            target = assets / Path(part_name).name
-            target.write_bytes(data)
-            written.append(target)
+            target = assets_dir / Path(part_name).name
+            if target in assets:
+                raise _OutputConflict(f"{source}: multiple embedded images would write to {target}.")
+            assets[target] = data
+    options = RenderOptions(
+        comments=include_comments,
+        assets_dir=assets_dir.name if assets and assets_dir is not None else None,
+    )
+    return render(blocks, comments, notes=notes, options=options), assets
 
-    return written
+
+def _plan(
+    source: Path, destination: Path, include_comments: bool, include_images: bool,
+) -> dict[Path, bytes]:
+    assets_dir = destination.parent / (destination.stem + ASSETS_SUFFIX) if include_images else None
+    markdown, assets = _render_document(source, include_comments, assets_dir)
+    if assets and assets_dir is not None and assets_dir.is_symlink():
+        raise _OutputConflict(f"Refusing to extract images into a symbolic link: {assets_dir}")
+    if destination in assets:
+        raise _OutputConflict(f"Markdown and an embedded image would write to {destination}.")
+    return {destination: markdown.encode("utf-8"), **assets}
+
+
+def _preflight(
+    plans: list[dict[Path, bytes]], sources: tuple[Path, ...], overwrite: bool,
+) -> None:
+    try:
+        protected = {path.resolve() for path in sources}
+        source_ids = {(stat.st_dev, stat.st_ino) for path in sources if (stat := path.stat()).st_ino}
+        destinations: set[Path] = set()
+        for files in plans:
+            for path in files:
+                resolved = path.resolve()
+                if resolved in protected:
+                    raise click.ClickException(f"Refusing to replace an input file: {path}")
+                if resolved in destinations:
+                    raise click.ClickException(f"Multiple outputs would write to {path}. Choose distinct output paths.")
+                destinations.add(resolved)
+                if path.is_symlink():
+                    raise click.ClickException(f"Refusing to write to a symbolic link: {path}")
+                if path.exists():
+                    if not path.is_file():
+                        raise click.ClickException(f"Output is not a regular file: {path}")
+                    stat = path.stat()
+                    if (stat.st_dev, stat.st_ino) in source_ids:
+                        raise click.ClickException(f"Refusing to replace a hard link to an input file: {path}")
+                    if not overwrite:
+                        raise click.ClickException(f"Output already exists: {path}. Use --overwrite to replace it.")
+
+        for path in destinations:
+            for parent in path.parents:
+                if parent in destinations or (parent.exists() and not parent.is_dir()):
+                    raise click.ClickException(f"Output parent is not an available directory: {parent}")
+    except (OSError, RuntimeError) as exc:
+        raise click.ClickException(f"Cannot check output paths: {exc}") from exc
+
+
+def _write_outputs(files: dict[Path, bytes], overwrite: bool) -> list[Path]:
+    for path, data in files.items():
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            with path.open("wb" if overwrite else "xb") as handle:
+                handle.write(data)
+        except OSError as exc:
+            raise click.ClickException(f"Cannot write {path}: {exc}") from exc
+    return list(files)
+
+
+def convert(
+    source: Path,
+    destination: Path,
+    include_comments: bool = True,
+    include_images: bool = True,
+    *,
+    overwrite: bool = False,
+) -> list[Path]:
+    """Convert one document, returning every path written."""
+    files = _plan(source, destination, include_comments, include_images)
+    _preflight([files], (source,), overwrite)
+    return _write_outputs(files, overwrite)
 
 
 def _images_in(blocks) -> list[str]:
@@ -120,6 +182,8 @@ def _destination(source: Path, output: Optional[Path], output_dir: Optional[Path
     show_default=True,
     help="Extract embedded images into <output>.assets and link them.",
 )
+@click.option("--stdout", "to_stdout", is_flag=True, help="Print one document as Markdown, omitting images.")
+@click.option("--overwrite", is_flag=True, help="Allow replacing existing Markdown and extracted images.")
 @quiet_option
 @version_option
 def docx2md_cli(
@@ -128,6 +192,8 @@ def docx2md_cli(
     output_dir: Optional[Path],
     comments: bool,
     images: bool,
+    to_stdout: bool,
+    overwrite: bool,
     quiet: bool,
 ) -> None:
     """Convert Word documents to Markdown, comments and all.
@@ -138,21 +204,37 @@ def docx2md_cli(
       pydocx2md a.docx b.docx -d ./md       # one .md per input
       pydocx2md spec.docx --no-comments     # body only
       pydocx2md spec.docx -o notes.md
+      pydocx2md spec.docx --stdout         # text and comments, no image files
     """
+    if to_stdout:
+        if len(files) != 1 or output is not None or output_dir is not None or overwrite:
+            raise click.UsageError("--stdout needs one input and cannot be combined with -o, -d, or --overwrite.")
+        markdown, _ = _render_document(files[0], comments)
+        click.echo(markdown.encode("utf-8"), nl=False)
+        return
     if output is not None and len(files) > 1:
         raise click.UsageError("-o/--output takes a single input file; use -d/--output-dir instead.")
 
     failures = 0
+    plans = []
     for source in files:
         destination = _destination(source, output, output_dir)
         try:
-            written = convert(source, destination, include_comments=comments, include_images=images)
+            planned = _plan(source, destination, comments, images)
+        except _OutputConflict:
+            raise
         except click.ClickException as exc:
-            # One unreadable file should not abandon the rest of the batch,
-            # but it must still show up in the exit code.
+            # One unreadable input should not abandon the rest of the batch.
             failures += 1
             click.secho(f"error: {exc.format_message()}", fg="red", err=True)
             continue
+        plans.append((source, planned))
+
+    # Check every destination before writing, including collisions between
+    # documents with the same basename or an existing extracted image.
+    _preflight([planned for _, planned in plans], files, overwrite)
+    for source, planned in plans:
+        written = _write_outputs(planned, overwrite)
         if not quiet:
             click.echo(f"  {source} -> {written[0]}")
             for extra in written[1:]:
