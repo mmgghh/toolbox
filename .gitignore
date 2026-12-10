@@ -137,6 +137,7 @@ dmypy.json
 
 # local agent / tooling artifacts
 .codex
+/.claude/
 
 # ruff
 .ruff_cache/

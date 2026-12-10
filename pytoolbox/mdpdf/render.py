@@ -244,8 +244,12 @@ def add_code_block(pdf, lines, language=""):
             pdf.rect(x0, y0, w, box_h, style="F", round_corners=True, corner_radius=document.CODE_RADIUS)
 
             pdf.set_text_color(*document.CLR_CODE_FG)
-            y = y0 + document.CODE_PAD_Y
-            for ln in chunk:
+            for row, ln in enumerate(chunk):
+                # The box already reserves space for blank lines. fpdf2
+                # cannot infer a cell width from empty text.
+                if not ln:
+                    continue
+                y = y0 + document.CODE_PAD_Y + row * document.CODE_LH
                 display = ln[:document.MAX_CODE_COLS] if len(ln) > document.MAX_CODE_COLS else ln
                 runs = _code_runs(display, has_persian, rtl)
                 if rtl:
@@ -260,7 +264,6 @@ def add_code_block(pdf, lines, language=""):
                         # Auto width, default new_x=RIGHT/new_y=TOP: each run
                         # starts right where the last one ended, same line.
                         pdf.cell(None, document.CODE_LH, text, align=align)
-                y += document.CODE_LH
             pdf.set_y(y0 + box_h)
             index += fit
     finally:

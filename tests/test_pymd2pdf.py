@@ -576,7 +576,8 @@ def test_language_tagged_code_fence_stays_ltr_even_with_persian_content(monkeypa
 
 
 @needs_fonts
-def test_code_block_is_a_rounded_padded_box(monkeypatch, tmp_path):
+@pytest.mark.parametrize("lines", [("x = 1",), ("x = 1", "", "y = 2")], ids=["single-line", "blank-line"])
+def test_code_block_is_a_rounded_padded_box(monkeypatch, tmp_path, lines):
     boxes = []
     orig_rect = document.PDF.rect
 
@@ -587,15 +588,15 @@ def test_code_block_is_a_rounded_padded_box(monkeypatch, tmp_path):
     monkeypatch.setattr(document.PDF, "rect", spy)
 
     source = tmp_path / "doc.md"
-    source.write_text("```python\nx = 1\n```\n", encoding="utf-8")
+    source.write_text("\n".join(("```python", *lines, "```", "")), encoding="utf-8")
     pymd2pdf.convert(source, tmp_path / "doc.pdf", title_page=False, quiet=True)
 
     assert len(boxes) == 1
     x, y, w, h, round_corners, radius = boxes[0]
     assert round_corners is True
     assert radius == document.CODE_RADIUS
-    # One line of text plus padding on both sides, not a bare text-height box.
-    assert h == pytest.approx(document.CODE_LH + 2 * document.CODE_PAD_Y)
+    # Blank lines still count toward the height of the padded box.
+    assert h == pytest.approx(len(lines) * document.CODE_LH + 2 * document.CODE_PAD_Y)
 
 
 @needs_fonts
