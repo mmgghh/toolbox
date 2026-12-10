@@ -92,7 +92,7 @@ def rewrite_excel(source: Path, target: Path, plan: RenamePlan, sheet: Optional[
         from openpyxl import load_workbook
     except ImportError as exc:
         raise DataError(
-            "Editing .xlsx needs openpyxl. Install it with: pip install 'pytoolbox[excel]'"
+            "Editing .xlsx needs openpyxl. Install it with: python -m pip install '.[excel]'"
         ) from exc
 
     workbook = load_workbook(filename=str(source), keep_vba=source.suffix.lower() == ".xlsm")

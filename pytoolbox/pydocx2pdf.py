@@ -120,7 +120,7 @@ def convert_with_markdown(
     except ImportError as exc:  # pragma: no cover - depends on the install
         raise click.ClickException(
             f"The Markdown engine needs the PDF extra ({exc}). "
-            f"Try `pip install 'pytoolbox[pdf]'`, or install LibreOffice."
+            "Run `python -m pip install '.[pdf]'` from the Toolbox checkout, or install LibreOffice."
         ) from exc
 
     from pytoolbox.pydocx2md import convert as docx_to_markdown
@@ -129,7 +129,10 @@ def convert_with_markdown(
         # Images land in <stem>.assets beside the Markdown, which is exactly
         # where pymd2pdf looks for them, so the whole pipeline stays in here.
         staging = (keep_md.parent if keep_md else Path(work)) / f"{source.stem}.md"
-        docx_to_markdown(source, staging, include_comments=comments, include_images=images)
+        # --keep-md names an explicit output for this separate converter.
+        docx_to_markdown(
+            source, staging, include_comments=comments, include_images=images, overwrite=keep_md is not None,
+        )
         destination.parent.mkdir(parents=True, exist_ok=True)
         pymd2pdf.convert(staging, destination, **pdf_options)
         if keep_md and keep_md != staging:

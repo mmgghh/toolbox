@@ -5,7 +5,22 @@ This project follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed
+
+- Word-to-Markdown conversion now refuses to replace existing Markdown or
+  image assets unless `--overwrite` is explicit. Check batch destinations
+  before writing.
+- Optional-dependency hints point to extras in the Toolbox source checkout,
+  not the unrelated PyPI package named `pytoolbox`.
+- Preserve the generated help option's name in the catalog on Click 8.5.
+
 ### Added
+
+- `toolbox schema COMMAND...` returns one command or group's metadata; use
+  `--compact` to keep it on one line. The full catalog is still available.
+- `toolbox docx2md --stdout` emits one document as Markdown without writing
+  files or extracting images.
+- A Toolbox Local skill for document review, local data, and calendar dates.
 
 - `toolbox schema` prints a versioned JSON catalog of Click commands, aliases,
   arguments and options, including entries whose optional modules cannot load.

@@ -172,7 +172,7 @@ def read(
         import pypdf
     except ImportError as exc:  # pragma: no cover - the CLI reports this
         raise click.ClickException(
-            f"pypdf2md needs the pdf2md extra: pip install 'pytoolbox[pdf2md]' ({exc})"
+            f"pypdf2md needs the pdf2md extra: python -m pip install '.[pdf2md]' ({exc})"
         ) from exc
 
     try:

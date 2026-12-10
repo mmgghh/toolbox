@@ -1,10 +1,10 @@
 # `pymd2pdf` — Markdown to PDF
 
-Also available as `toolbox md2pdf`. Needs the `pdf` extra:
+Also available as `toolbox md2pdf`. Install the `pdf` extra from the Toolbox source checkout:
 
 ```shell
-pip install 'pytoolbox[pdf]'          # fpdf2 + Pillow
-pip install 'pytoolbox[pdf,rtl]'      # plus Persian/Arabic shaping
+python -m pip install '.[pdf]'          # fpdf2 + Pillow
+python -m pip install '.[pdf,rtl]'      # plus Persian/Arabic shaping
 ```
 
 ```shell

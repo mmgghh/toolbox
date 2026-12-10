@@ -475,7 +475,7 @@ def pymd2pdf_cli(
     ── Python dependencies ────────────────────────────────────────────
     Required : fpdf2, requests, Pillow
     Persian  : arabic-reshaper, python-bidi
-                 pip install 'pytoolbox[rtl]'
+                 python -m pip install '.[rtl]'
                  # or: pip install arabic-reshaper python-bidi
     """
 

@@ -341,7 +341,7 @@ def count_excel_sheet(path: Path, sheet: Optional[str] = None) -> int:
         from openpyxl import load_workbook
     except ImportError as exc:
         raise DataError(
-            "Reading .xlsx needs openpyxl. Install it with: pip install 'pytoolbox[excel]'"
+            "Reading .xlsx needs openpyxl. Install it with: python -m pip install '.[excel]'"
         ) from exc
 
     if not path.exists():
@@ -377,7 +377,7 @@ def read_excel(
         from openpyxl import load_workbook
     except ImportError as exc:
         raise DataError(
-            "Reading .xlsx needs openpyxl. Install it with: pip install 'pytoolbox[excel]'"
+            "Reading .xlsx needs openpyxl. Install it with: python -m pip install '.[excel]'"
         ) from exc
 
     if not path.exists():
@@ -446,7 +446,7 @@ def edge_excel_records(
         from openpyxl import load_workbook
     except ImportError as exc:
         raise DataError(
-            "Reading .xlsx needs openpyxl. Install it with: pip install 'pytoolbox[excel]'"
+            "Reading .xlsx needs openpyxl. Install it with: python -m pip install '.[excel]'"
         ) from exc
 
     if not path.exists():
@@ -514,7 +514,7 @@ def list_excel_sheets(path: Path) -> list[str]:
         from openpyxl import load_workbook
     except ImportError as exc:
         raise DataError(
-            "Reading .xlsx needs openpyxl. Install it with: pip install 'pytoolbox[excel]'"
+            "Reading .xlsx needs openpyxl. Install it with: python -m pip install '.[excel]'"
         ) from exc
 
     if not path.exists():
@@ -536,7 +536,7 @@ def count_excel_sheets(path: Path) -> dict[str, int]:
         from openpyxl import load_workbook
     except ImportError as exc:
         raise DataError(
-            "Reading .xlsx needs openpyxl. Install it with: pip install 'pytoolbox[excel]'"
+            "Reading .xlsx needs openpyxl. Install it with: python -m pip install '.[excel]'"
         ) from exc
 
     if not path.exists():
@@ -564,7 +564,7 @@ def read_excel_headers(path: Path) -> dict[str, list[str]]:
         from openpyxl import load_workbook
     except ImportError as exc:
         raise DataError(
-            "Reading .xlsx needs openpyxl. Install it with: pip install 'pytoolbox[excel]'"
+            "Reading .xlsx needs openpyxl. Install it with: python -m pip install '.[excel]'"
         ) from exc
 
     if not path.exists():

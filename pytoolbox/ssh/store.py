@@ -235,7 +235,7 @@ def get_secret(name: str) -> Optional[str]:
         if backend is None:
             raise click.ClickException(
                 f"{name}'s password is in the OS keyring, but the keyring package is "
-                "not installed here. Install it with `pip install 'pytoolbox[secrets]'`."
+                "not installed here. Install it with `python -m pip install '.[secrets]'`."
             )
         try:
             return backend.get_password(KEYRING_SERVICE, name)
@@ -262,7 +262,7 @@ def remove_secret(name: str) -> bool:
         if backend is None:
             raise click.ClickException(
                 f"{name}'s password is in the OS keyring, but the keyring package is "
-                "not installed here. Install it with `pip install 'pytoolbox[secrets]'`."
+                "not installed here. Install it with `python -m pip install '.[secrets]'`."
             )
         try:
             backend.delete_password(KEYRING_SERVICE, name)

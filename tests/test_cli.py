@@ -240,7 +240,7 @@ def test_doctor_json_reports_available_and_missing_capabilities(runner, tmp_path
     assert report["termux"] is True
     assert report["python_packages"]["click"]["available"] is True
     assert report["python_packages"]["fpdf"]["available"] is False
-    assert report["python_packages"]["fpdf"]["install_hint"] == "pip install 'pytoolbox[pdf]'"
+    assert report["python_packages"]["fpdf"]["install_hint"] == "From the Toolbox checkout: python -m pip install '.[pdf]'"
     assert report["system_tools"]["ssh"]["available"] is True
     assert report["system_tools"]["ssh"]["path"] == ssh_path
     assert report["system_tools"]["rsync"]["available"] is False
@@ -386,7 +386,7 @@ def test_missing_optional_dependency_fails_only_when_invoked(runner, monkeypatch
 
     result = runner.invoke(toolbox, ["md2pdf", "notes.md"])
     assert result.exit_code != 0
-    assert "pip install 'pytoolbox[all]'" in result.stderr
+    assert "python -m pip install '.[pdf]'" in result.stderr
 
 
 def test_pdf2md_is_registered():
@@ -417,7 +417,7 @@ def test_tui_reports_a_missing_dependency(runner, monkeypatch):
 
     result = runner.invoke(toolbox, ["tui"])
     assert result.exit_code != 0
-    assert "pip install 'pytoolbox[tui]'" in result.stderr
+    assert "python -m pip install '.[tui]'" in result.stderr
 
 
 def test_doctor_reports_textual(runner):
