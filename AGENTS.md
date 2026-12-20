@@ -72,7 +72,7 @@ toolbox --version
 - **Network:** tests must stay offline; `pymd2pdf`/`pymd2html` render Mermaid via local `mmdc`, then the `mermaid.ink` web API unless `--offline` is passed (which also skips remote images in PDF conversion). Preserve `--offline` as the guaranteed no-network path.
 - **Tests:** tests run offline and write only under `tmp_path`. Use `isolated_home` for code touching `pytoolbox`/`pytime` directories. Test behavior through the public CLI surface rather than implementation details.
 - **Adding a command:** implement it, register the console script in `pyproject.toml [project.scripts]`, add new areas to `SUBCOMMANDS` in `pytoolbox/cli.py`, add tests and a `docs/` section, and add a `CHANGELOG.md` entry.
-- **Repository hygiene:** local/generated artifacts are not package source: `venv/`, `.venv/`, `build/`, `*.egg-info/`, caches, `.coverage`, `.idea/`, `.claude/`, `.codex`, `.python-version`, `docs/superpowers/`, `pytoolbox/temp_data/`, `pytoolbox/tmp_*.py`, `tests/temp/`, and other ignored local files. Do not add or commit `docs/superpowers` or local scratch/planning artifacts.
+- **Repository hygiene:** local/generated artifacts are not package source: `venv/`, `.venv/`, `build/`, `*.egg-info/`, caches, `.coverage`, `.idea/`, `.claude/`, `.codex`, `.python-version`, `docs/superpowers/`, `pytoolbox/temp_data/`, `pytoolbox/tmp_*.py`, `tests/temp/`, and other ignored local files.
 
 ## Verification checklist
 
@@ -82,4 +82,4 @@ toolbox --version
 - [ ] For entry-point/optional-dependency changes: register scripts, update `SUBCOMMANDS` if needed, and run `python -m tests.smoke_agent_cli` in a clean base-only install.
 - [ ] For user-facing changes: update `tests/`, the relevant `docs/` guide, and `CHANGELOG.md`.
 - [ ] Confirm output/stream separation and non-interactive safety (`--dry-run`, `--yes`) where applicable.
-- [ ] Confirm no ignored/local artifacts or secrets are added.
+- [ ] Confirm no ignored/local artifacts are added.
