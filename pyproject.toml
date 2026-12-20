@@ -36,7 +36,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-# Markdown to PDF.
+# Markdown and images to PDF.
 pdf = ["fpdf2>=2.7", "Pillow>=9.0"]
 # Persian/Arabic shaping and bidi reordering for pymd2pdf.
 rtl = ["arabic-reshaper>=3.0", "python-bidi>=0.4"]
@@ -87,6 +87,7 @@ pyps = "pytoolbox.pyps:ps_cli"
 pycalc = "pytoolbox.pycalc:calc_cli"
 pydata = "pytoolbox.pydata:data_cli"
 pymd2pdf = "pytoolbox.pymd2pdf:pymd2pdf_cli"
+pyimg2pdf = "pytoolbox.pyimg2pdf:img2pdf_cli"
 pymd2html = "pytoolbox.pymd2html:md2html_cli"
 pydocx2md = "pytoolbox.pydocx2md:docx2md_cli"
 pydocx2pdf = "pytoolbox.pydocx2pdf:docx2pdf_cli"

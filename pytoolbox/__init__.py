@@ -15,6 +15,7 @@ Console         Module                    Purpose
 ``pyps``        ``pytoolbox.pyps``        processes and memory: top, search, kill, swap
 ``pycalc``      ``pytoolbox.pycalc``      arithmetic from the shell
 ``pymd2pdf``    ``pytoolbox.pymd2pdf``    Markdown to PDF
+``pyimg2pdf``   ``pytoolbox.pyimg2pdf``   Combine images into one PDF
 ``pymd2html``   ``pytoolbox.pymd2html``   Markdown to HTML
 ``pydocx2md``   ``pytoolbox.pydocx2md``   Word documents to Markdown
 ``pydocx2pdf``  ``pytoolbox.pydocx2pdf``  Word documents to PDF

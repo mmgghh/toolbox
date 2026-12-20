@@ -52,6 +52,19 @@ python -m pip install '.[pdf,rtl]'
 toolbox md2pdf notes.md --offline
 ```
 
+To combine images into a PDF, install the `pdf` extra and list the images in
+page order. Each page keeps its image's proportions and uses 150 DPI by
+default. Use `--dpi` to change the printed size.
+
+```bash
+python -m pip install '.[pdf]'
+toolbox img2pdf receipt1.jpg receipt2.png receipt3.webp -o receipts.pdf
+```
+
+With one image, the default output is a PDF beside the input with the same
+base name. With multiple images, the default is `images.pdf` in the current
+directory. Choose a new output path if the file already exists.
+
 ## The commands
 
 | Command    | Also as        | What it does                                                    | Docs |
@@ -67,6 +80,7 @@ toolbox md2pdf notes.md --offline
 | `pycalc`   | `toolbox calc`   | Arithmetic from the shell, with `^` as a power and no `eval`     | [docs/pycalc.md](docs/pycalc.md) |
 | `pydata`   | `toolbox data`   | JSON/CSV/Excel to a struct tree, a summary and a SQL table, and renaming their columns | [docs/pydata.md](docs/pydata.md) |
 | `pymd2pdf` | `toolbox md2pdf` | Markdown to PDF, including right-to-left Persian/Arabic          | [docs/pymd2pdf.md](docs/pymd2pdf.md) |
+| `pyimg2pdf` | `toolbox img2pdf` | Combine images into one PDF, one page per file               | `toolbox img2pdf --help` |
 | `pymd2html` | `toolbox md2html` | Markdown to one self-contained HTML page, no dependencies     | [docs/pymd2html.md](docs/pymd2html.md) |
 | `pydocx2md` | `toolbox docx2md` | Word to Markdown, with every comment anchored to its text      | [docs/pydocx2md.md](docs/pydocx2md.md) |
 | `pydocx2pdf` | `toolbox docx2pdf` | Word to PDF using LibreOffice or a Markdown-based fallback     | [docs/pydocx2pdf.md](docs/pydocx2pdf.md) |
@@ -84,7 +98,7 @@ extras you need with `python -m pip install '.[extra]'`.
 
 | Extra   | Adds                              | Needed for                              |
 | ------- | --------------------------------- | --------------------------------------- |
-| `pdf`   | `fpdf2`, `Pillow`                 | `pymd2pdf`, `pydocx2pdf` without LibreOffice |
+| `pdf`   | `fpdf2`, `Pillow`                 | `pymd2pdf`, `pyimg2pdf`, `pydocx2pdf` without LibreOffice |
 | `pdf2md`| `pypdf`, `python-bidi`            | `pypdf2md`                              |
 | `rtl`   | `arabic-reshaper`, `python-bidi`  | Persian/Arabic shaping in `pymd2pdf`    |
 | `excel` | `openpyxl`                        | `pytime report --format excel`          |
@@ -117,7 +131,7 @@ working even without the `pdf` extra installed.
 toolbox menu
 ```
 
-Don't remember the flags? Browse the sixteen commands, pick a subcommand, and
+Don't remember the flags? Browse the commands, pick a subcommand, and
 answer a prompt per argument/option -- it prints the equivalent command line
 before running it, so you can learn it for next time.
 

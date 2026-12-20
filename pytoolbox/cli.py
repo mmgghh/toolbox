@@ -35,6 +35,7 @@ SUBCOMMANDS: dict[str, tuple[str, str, str]] = {
     "calc": ("pytoolbox.pycalc", "calc_cli", "Arithmetic from the shell (pycalc)"),
     "data": ("pytoolbox.pydata", "data_cli", "JSON/CSV/Excel to schema, summary and SQL (pydata)"),
     "md2pdf": ("pytoolbox.pymd2pdf", "pymd2pdf_cli", "Markdown to PDF (pymd2pdf)"),
+    "img2pdf": ("pytoolbox.pyimg2pdf", "img2pdf_cli", "Combine images into one PDF (pyimg2pdf)"),
     "md2html": ("pytoolbox.pymd2html", "md2html_cli", "Markdown to HTML (pymd2html)"),
     "docx2md": ("pytoolbox.pydocx2md", "docx2md_cli", "Word to Markdown (pydocx2md)"),
     "docx2pdf": ("pytoolbox.pydocx2pdf", "docx2pdf_cli", "Word to PDF (pydocx2pdf)"),
@@ -115,6 +116,7 @@ def toolbox() -> None:
       toolbox ps ...      ==  pyps ...
       toolbox calc ...    ==  pycalc ...
       toolbox md2pdf ...  ==  pymd2pdf ...
+      toolbox img2pdf ... ==  pyimg2pdf ...
       toolbox md2html ... ==  pymd2html ...
       toolbox docx2md ... ==  pydocx2md ...
       toolbox docx2pdf ... == pydocx2pdf ...
@@ -183,8 +185,8 @@ def _doctor_report() -> dict:
     for module, purpose, extra in (
         ("click", "all commands", ""),
         ("requests", "pynet, pyfm extract-links, pymd2pdf", ""),
-        ("fpdf", "pymd2pdf", "pdf"),
-        ("PIL", "pymd2pdf images", "pdf"),
+        ("fpdf", "pymd2pdf, pyimg2pdf", "pdf"),
+        ("PIL", "pymd2pdf images, pyimg2pdf", "pdf"),
         ("pypdf", "pypdf2md", "pdf2md"),
         ("openpyxl", "XLSX input and output", "excel"),
         ("arabic_reshaper", "Persian shaping in pymd2pdf", "rtl"),
