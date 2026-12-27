@@ -193,3 +193,55 @@ def test_translate_inplace(runner, tmp_path):
     result = runner.invoke(str_cli, ["translate", str(target), "--to", "en", "--inplace"])
     assert result.exit_code == 0
     assert target.read_text(encoding="utf-8") == "123"
+
+
+def test_normalize_persian_converts_letters_and_digits_by_default():
+    assert pystr.normalize_persian("كتاب ي مى ة ١٢٣") == "کتاب ی می ه ۱۲۳"
+
+
+def test_normalize_persian_only_letters_keeps_digits():
+    assert pystr.normalize_persian("كتاب ١٢٣", letters=True, digits=False) == "کتاب ١٢٣"
+
+
+def test_normalize_persian_only_digits_keeps_letters():
+    assert pystr.normalize_persian("كتاب ١٢٣", letters=False, digits=True) == "كتاب ۱۲۳"
+
+
+def test_normalize_persian_leaves_punctuation_untouched():
+    assert pystr.normalize_persian("؟ ١٢٣ ,") == "؟ ۱۲۳ ,"
+
+
+def test_normalize_fa_command_text(runner):
+    result = runner.invoke(str_cli, ["normalize-fa", "--text", "كتاب ١٢٣"])
+    assert result.exit_code == 0, result.output
+    assert result.output.strip() == "کتاب ۱۲۳"
+
+
+def test_normalize_fa_only_flags(runner):
+    letters = runner.invoke(
+        str_cli, ["normalize-fa", "--only-letters", "--text", "كتاب ١٢٣"]
+    )
+    assert letters.exit_code == 0, letters.output
+    assert letters.output.strip() == "کتاب ١٢٣"
+
+    digits = runner.invoke(
+        str_cli, ["normalize-fa", "--only-digits", "--text", "كتاب ١٢٣"]
+    )
+    assert digits.exit_code == 0, digits.output
+    assert digits.output.strip() == "كتاب ۱۲۳"
+
+
+def test_normalize_fa_rejects_conflicting_flags(runner):
+    result = runner.invoke(
+        str_cli, ["normalize-fa", "--only-letters", "--only-digits", "--text", "كتاب"]
+    )
+    assert result.exit_code != 0
+    assert "not both" in result.stderr.lower()
+
+
+def test_normalize_fa_inplace(runner, tmp_path):
+    target = tmp_path / "notes.txt"
+    target.write_text("كتاب ١٢٣", encoding="utf-8")
+    result = runner.invoke(str_cli, ["normalize-fa", str(target), "--inplace"])
+    assert result.exit_code == 0, result.output
+    assert target.read_text(encoding="utf-8") == "کتاب ۱۲۳"

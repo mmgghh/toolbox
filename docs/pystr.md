@@ -9,6 +9,7 @@ case          Convert between naming conventions
 encode/decode base64, hex, URL escapes, rot13
 count         Line, word and character counts
 normalize     Fold accents and Arabic forms with the bundled rules
+normalize-fa  Convert Arabic letters and Arabic-Indic digits to Persian
 translate     Convert digits and punctuation between English and Persian
 clip-search   Search the clipboard
 clip-replace  Replace text in the clipboard
@@ -120,6 +121,24 @@ pystr normalize ./notes.txt --inplace
 
 Note that the table maps en/em dashes to `-` and then removes `-` entirely, so
 normalizing twice is not the same as normalizing once.
+
+## `normalize-fa`
+
+Converts Arabic characters and numerals to their Persian forms, leaving
+punctuation and all other text unchanged. By default both letters and digits
+are normalized.
+
+```shell
+pystr normalize-fa --text "كتاب ١٢٣"                 # کتاب ۱۲۳
+pystr normalize-fa --only-letters --text "كتاب ١٢٣"  # کتاب ١٢٣
+pystr normalize-fa --only-digits --text "كتاب ١٢٣"   # كتاب ۱۲۳
+echo "كتاب ١٢٣" | pystr normalize-fa --stdin
+pystr normalize-fa ./notes.txt --inplace
+```
+
+Arabic letter variants map to Persian (`ي`→`ی`, `ك`→`ک`, `ة`→`ه`, and
+similar forms), and Arabic-Indic digits (`٠`–`٩`) map to Persian digits
+(`۰`–`۹`). `--only-letters` and `--only-digits` are mutually exclusive.
 
 ## `translate`
 

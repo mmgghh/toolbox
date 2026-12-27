@@ -327,6 +327,21 @@ def translate_text(text: str, language: str) -> str:
     return text.translate(_translation_table(language))
 
 
+@lru_cache(maxsize=4)
+def _persian_normalization_table(letters: bool, digits: bool) -> dict[int, str]:
+    mapping: dict[str, str] = {}
+    if letters:
+        mapping.update(ARABIC_TO_PERSIAN_LETTERS)
+    if digits:
+        mapping.update(_digit_map(ARABIC_DIGITS, PERSIAN_DIGITS))
+    return {ord(key): value for key, value in mapping.items()}
+
+
+def normalize_persian(text: str, *, letters: bool = True, digits: bool = True) -> str:
+    """Convert Arabic letters and Arabic-Indic digits to their Persian forms."""
+    return text.translate(_persian_normalization_table(letters, digits))
+
+
 def _collect_line_hits(
     lines: Iterable[str],
     pattern: Pattern[str],
@@ -534,6 +549,7 @@ def str_cli():
       pystr encode "hello" --as base64
       pystr count ./README.md
       pystr normalize --text "Résumé — ١٢٣"
+      pystr normalize-fa --text "كتاب ١٢٣"
       pystr translate --to en --text "شماره ۱۲۳؟"
       pystr clip-search --tag url
       echo "hello" | pystr setclip --stdin
@@ -939,6 +955,41 @@ def normalize(
     """
     text, source_path = _read_text_source(path, input_text, from_stdin, encoding, errors)
     normalized = normalize_text(text)
+    _emit_text_output(normalized, source_path, inplace, encoding, errors)
+
+
+@str_cli.command("normalize-fa")
+@click.argument("path", required=False, type=click.Path(exists=True, dir_okay=False, path_type=Path))
+@click.option("--text", "input_text", default=None, help="Normalize the provided text instead of a file.")
+@click.option("--stdin", "from_stdin", is_flag=True, help="Read text to normalize from stdin.")
+@click.option("--only-letters", is_flag=True, help="Normalize only Arabic letters to Persian.")
+@click.option("--only-digits", is_flag=True, help="Normalize only Arabic-Indic digits to Persian.")
+@click.option("--inplace", is_flag=True, help="Overwrite the input file in place.")
+@encoding_options
+def normalize_fa(
+    path: Optional[Path],
+    input_text: Optional[str],
+    from_stdin: bool,
+    only_letters: bool,
+    only_digits: bool,
+    inplace: bool,
+    encoding: str,
+    errors: str,
+):
+    """Normalize Arabic characters and numerals to Persian.
+
+    \b
+    Examples:
+      pystr normalize-fa --text "كتاب ١٢٣"
+      pystr normalize-fa --only-letters --text "كتاب ١٢٣"
+      pystr normalize-fa --only-digits --text "كتاب ١٢٣"
+      echo "كتاب ١٢٣" | pystr normalize-fa --stdin
+      pystr normalize-fa ./notes.txt --inplace
+    """
+    if only_letters and only_digits:
+        raise click.ClickException("Use either --only-letters or --only-digits, not both.")
+    text, source_path = _read_text_source(path, input_text, from_stdin, encoding, errors)
+    normalized = normalize_persian(text, letters=not only_digits, digits=not only_letters)
     _emit_text_output(normalized, source_path, inplace, encoding, errors)
 
 

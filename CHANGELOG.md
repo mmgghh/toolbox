@@ -16,6 +16,11 @@ This project follows [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- **`pystr normalize-fa`** converts Arabic letters and Arabic-Indic digits to
+  their Persian forms in a string, stdin, or a file, leaving punctuation and
+  other text untouched. Both categories are converted by default;
+  `--only-letters` and `--only-digits` restrict the conversion, and `--inplace`
+  rewrites an input file.
 - `toolbox schema COMMAND...` returns one command or group's metadata; use
   `--compact` to keep it on one line. The full catalog is still available.
 - `toolbox docx2md --stdout` emits one document as Markdown without writing
