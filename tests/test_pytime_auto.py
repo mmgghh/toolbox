@@ -28,7 +28,14 @@ def db(tmp_path, monkeypatch):
 
 
 def _classified(**overrides):
-    defaults = {"category": "editor", "app": "VS Code", "project": "toolbox", "detail": "pytime.py", "ext": "py"}
+    defaults = {
+        "kind": "editor",
+        "category": "development",
+        "app": "VS Code",
+        "project": "toolbox",
+        "detail": "pytime.py",
+        "ext": "py",
+    }
     defaults.update(overrides)
     return Classified(**defaults)
 
@@ -80,12 +87,14 @@ def test_advance_activity_closes_on_idle():
 
 def _seed(db):
     conn = connect(resolve_db_path(None))
-    state = advance_activity(conn, None, Classified("editor", "VS Code", "toolbox", "a.py", "py"), 1_700_000_000.0)
     state = advance_activity(
-        conn, state, Classified("editor", "VS Code", "toolbox", "b.md", "md"), 1_700_000_600.0
+        conn, None, Classified("editor", "development", "VS Code", "toolbox", "a.py", "py"), 1_700_000_000.0
     )
     state = advance_activity(
-        conn, state, Classified("browser", "Chrome", "ChatGPT", "ChatGPT", ""), 1_700_001_200.0
+        conn, state, Classified("editor", "development", "VS Code", "toolbox", "b.md", "md"), 1_700_000_600.0
+    )
+    state = advance_activity(
+        conn, state, Classified("browser", "ai", "Chrome", "ChatGPT", "ChatGPT", ""), 1_700_001_200.0
     )
     advance_activity(conn, state, None, 1_700_001_800.0)
     conn.close()
@@ -129,7 +138,7 @@ def test_auto_report_group_by_ext(runner, db):
 
 def test_auto_report_filters_by_category(runner, db):
     _seed(db)
-    result = runner.invoke(time_cli, ["auto", "report", "--category", "browser", "--format", "json"])
+    result = runner.invoke(time_cli, ["auto", "report", "--category", "ai", "--format", "json"])
     rows = json.loads(result.stdout)
     assert len(rows) == 1
     assert rows[0]["app"] == "Chrome"

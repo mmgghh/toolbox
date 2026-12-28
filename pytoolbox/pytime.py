@@ -1683,8 +1683,8 @@ _ACTIVITY_FILTER_OPTIONS = (
     click.option("--app", type=str, help="App filter, substring (optional)."),
     click.option(
         "--category",
-        type=click.Choice(["editor", "terminal", "browser", "other"], case_sensitive=False),
-        help="Category filter (optional).",
+        type=str,
+        help="Category filter (built-in or custom slug; optional).",
     ),
     click.option("--ext", type=str, help="File extension filter (optional)."),
     click.option(
@@ -2261,7 +2261,7 @@ def auto_probe(delay: float) -> None:
     if window is None:
         raise click.ClickException(f"The {backend} backend reported no focused window.")
     classified = classify_window(window, _load_rules_or_fail())
-    context = procinfo.terminal_context(window.pid) if classified and classified.category == "terminal" else None
+    context = procinfo.terminal_context(window.pid) if classified and classified.kind == "terminal" else None
     console.emit_json(
         {
             "backend": backend,

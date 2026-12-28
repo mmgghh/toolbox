@@ -1,4 +1,4 @@
-"""Turn a raw window title/class into a project, file, and extension.
+"""Turn a raw window title/class into a kind, category, project, file, and extension.
 
 There's no reliable, install-free way for a CLI to learn a browser tab's
 real URL or an editor's real file path (that needs a browser extension or an
@@ -23,6 +23,7 @@ from typing import Optional
 
 from pytoolbox.core import activity_catalog, procinfo
 from pytoolbox.core.activewindow import WindowInfo
+from pytoolbox.core.activity_catalog import SiteRule
 
 # Built-in knowledge lives in activity_catalog, one entry per app; these are
 # the lookups the classifier uses, derived from it.
@@ -30,17 +31,48 @@ DEFAULT_EDITOR_CLASSES = activity_catalog.classes_of("editor")
 DEFAULT_TERMINAL_CLASSES = activity_catalog.classes_of("terminal")
 DEFAULT_BROWSER_CLASSES = activity_catalog.classes_of("browser")
 DEFAULT_APP_LABELS = activity_catalog.labels()
+DEFAULT_APP_CATEGORIES = activity_catalog.app_categories()
 DEFAULT_SITES = dict(activity_catalog.SITES)
 DEFAULT_APP_PROJECTS = activity_catalog.app_projects()
 DEFAULT_REDACT_CLASSES = activity_catalog.redacted_classes()
 #: Suffixes editors/browsers append to their window title, stripped before
 #: the remainder is treated as a project/page name.
 _APP_SUFFIXES = activity_catalog.title_suffixes()
+_EDITOR_APP_TITLES = frozenset(
+    {app.name.lower() for app in activity_catalog.APPS if app.kind == "editor"}
+    | {suffix for app in activity_catalog.APPS if app.kind == "editor" for suffix in app.suffixes}
+)
+_BROWSER_APP_TITLES = frozenset(
+    {app.name.lower() for app in activity_catalog.APPS if app.kind == "browser"}
+    | {suffix for app in activity_catalog.APPS if app.kind == "browser" for suffix in app.suffixes}
+)
+
+#: Terminal programs that are AI coding assistants, and their label suffix.
+AI_TERMINAL_LABELS = {"claude": "Claude Code", "opencode": "OpenCode", "codex": "Codex"}
 
 _SEPARATOR_RE = re.compile(r"\s+[—–-]\s+")
 _BRACKET_RE = re.compile(r"\s*\[([^\]]*)\]\s*$")
 _EXT_RE = re.compile(r"\.([A-Za-z0-9_+-]{1,10})$")
 _PATH_RE = re.compile(r"([~/][^\s:;]+)")
+_CATEGORY_RE = re.compile(r"^[a-z][a-z0-9_-]*$")
+_DIRTY_MARKERS = "●•*▪◆◦‣"
+_BLANK_BROWSER_TITLES = {"new tab", "newtab", "about:blank"}
+
+_AI_TITLE_PATTERNS = (
+    ("claude", re.compile(r"\bclaude\b", re.I)),
+    ("opencode", re.compile(r"\bopencode\b|(?<!\w)oc\s*\|", re.I)),
+    ("codex", re.compile(r"\bcodex\b", re.I)),
+)
+
+
+def _strip_dirty_markers(text: str) -> str:
+    text = text.strip()
+    while text:
+        stripped = text.strip(_DIRTY_MARKERS).strip()
+        if stripped == text:
+            break
+        text = stripped
+    return text
 
 
 def _strip_app_suffix(text: str) -> str:
@@ -53,6 +85,11 @@ def _strip_app_suffix(text: str) -> str:
     return text.strip()
 
 
+def _is_bare_app_title(text: str, titles: frozenset[str]) -> bool:
+    lowered = text.strip().lower()
+    return not lowered or lowered in titles
+
+
 def _extension_of(filename: str) -> str:
     match = _EXT_RE.search(filename.strip())
     return match.group(1).lower() if match else ""
@@ -62,7 +99,8 @@ def _extension_of(filename: str) -> str:
 class Classified:
     """The result of classifying one :class:`WindowInfo`."""
 
-    category: str  #: "editor" | "terminal" | "browser" | "other"
+    kind: str  #: "editor" | "terminal" | "browser" | "app"
+    category: str  #: rich category slug, e.g. "development" | "ai" | "other"
     app: str
     project: str
     detail: str
@@ -87,6 +125,9 @@ class Rules:
     terminal_classes: set = field(default_factory=lambda: set(DEFAULT_TERMINAL_CLASSES))
     browser_classes: set = field(default_factory=lambda: set(DEFAULT_BROWSER_CLASSES))
     app_labels: dict = field(default_factory=lambda: dict(DEFAULT_APP_LABELS))
+    app_categories: dict = field(default_factory=lambda: dict(DEFAULT_APP_CATEGORIES))
+    #: Window classes whose user-provided category differs from the built-in default.
+    app_category_overrides: set = field(default_factory=set)
     sites: dict = field(default_factory=lambda: dict(DEFAULT_SITES))
     app_projects: dict = field(default_factory=lambda: dict(DEFAULT_APP_PROJECTS))
     #: lowercased alias -> canonical project name.
@@ -112,6 +153,37 @@ def _compile_patterns(patterns: list, key: str) -> list:
     return compiled
 
 
+def _validate_category(value: object, where: str) -> str:
+    if not isinstance(value, str):
+        raise RulesError(f"Invalid category {value!r} for {where}: must be a lowercase slug.")
+    category = value.strip()
+    if not _CATEGORY_RE.fullmatch(category):
+        raise RulesError(
+            f"Invalid category {value!r} for {where}: must match {_CATEGORY_RE.pattern}."
+        )
+    return category
+
+
+def _parse_site_rule(key: str, value: object) -> SiteRule:
+    if isinstance(value, str):
+        project = value.strip()
+        if not project:
+            raise RulesError(f"Invalid site rule for {key!r}: project must not be empty.")
+        return SiteRule(project=project, category="browsing")
+    if isinstance(value, dict):
+        project = value.get("project")
+        category = value.get("category")
+        if not isinstance(project, str) or not project.strip():
+            raise RulesError(f"Invalid site rule for {key!r}: 'project' must be a non-empty string.")
+        if category is None:
+            raise RulesError(f"Invalid site rule for {key!r}: 'category' is required.")
+        validated = _validate_category(category, f"sites.{key}.category")
+        return SiteRule(project=project.strip(), category=validated)
+    raise RulesError(
+        f"Invalid site rule for {key!r}: expected a project string or an object with project and category."
+    )
+
+
 def load_rules(path: Optional[Path] = None) -> Rules:
     """Build the effective rule set: defaults, extended by an optional JSON file.
 
@@ -121,7 +193,11 @@ def load_rules(path: Optional[Path] = None) -> Rules:
         {
           "editor_classes": [...], "terminal_classes": [...], "browser_classes": [...],
           "app_labels": {"wm_class": "Label"},
-          "sites": {"substring": "Project"},
+          "app_categories": {"wm_class": "category-slug"},
+          "sites": {
+            "substring": "Project",
+            "other-substring": {"project": "Project", "category": "category-slug"}
+          },
           "app_projects": {"wm_class": "Project"},
           "projects": {"Canonical": ["alias", "other-alias"]},
           "ignore": {"apps": ["wm_class"], "titles": ["regex"]},
@@ -146,7 +222,23 @@ def load_rules(path: Optional[Path] = None) -> Rules:
     rules.terminal_classes.update(c.lower() for c in overrides.get("terminal_classes", []))
     rules.browser_classes.update(c.lower() for c in overrides.get("browser_classes", []))
     rules.app_labels.update({k.lower(): v for k, v in overrides.get("app_labels", {}).items()})
-    rules.sites.update({k.lower(): v for k, v in overrides.get("sites", {}).items()})
+
+    raw_app_categories = overrides.get("app_categories", {})
+    if not isinstance(raw_app_categories, dict):
+        raise RulesError("app_categories must be a JSON object mapping app classes to categories.")
+    for cls_name, category in raw_app_categories.items():
+        key = str(cls_name).lower()
+        validated = _validate_category(category, f"app_categories.{cls_name}")
+        if validated != DEFAULT_APP_CATEGORIES.get(key):
+            rules.app_category_overrides.add(key)
+        rules.app_categories[key] = validated
+
+    raw_sites = overrides.get("sites", {})
+    if not isinstance(raw_sites, dict):
+        raise RulesError("sites must be a JSON object.")
+    for key, value in raw_sites.items():
+        rules.sites[str(key).lower()] = _parse_site_rule(str(key), value)
+
     rules.app_projects.update({k.lower(): v for k, v in overrides.get("app_projects", {}).items()})
     for canonical, aliases in overrides.get("projects", {}).items():
         if isinstance(aliases, str):
@@ -168,6 +260,14 @@ def load_rules(path: Optional[Path] = None) -> Rules:
     return rules
 
 
+def _site_to_json(rule: object) -> object:
+    if isinstance(rule, str):
+        return rule
+    if rule.category == "browsing":
+        return rule.project
+    return {"project": rule.project, "category": rule.category}
+
+
 def rules_to_json(rules: Rules) -> dict:
     """The rules as a ``rules.json``-shaped dict; loading it back gives the same rules."""
     projects: dict[str, list[str]] = {}
@@ -181,8 +281,9 @@ def rules_to_json(rules: Rules) -> dict:
         "terminal_classes": sorted(rules.terminal_classes),
         "browser_classes": sorted(rules.browser_classes),
         "app_labels": dict(sorted(rules.app_labels.items())),
+        "app_categories": dict(sorted(rules.app_categories.items())),
         "app_projects": dict(sorted(rules.app_projects.items())),
-        "sites": dict(rules.sites),
+        "sites": {key: _site_to_json(rule) for key, rule in rules.sites.items()},
         "projects": {name: sorted(aliases) for name, aliases in projects.items()},
         "ignore": {"apps": sorted(rules.ignore_classes), "titles": [p.pattern for p in rules.ignore_titles]},
         "redact": {"apps": sorted(rules.redact_classes), "titles": [p.pattern for p in rules.redact_titles]},
@@ -204,6 +305,10 @@ def _without_bracket(part: str) -> str:
     return _BRACKET_RE.sub("", part).strip()
 
 
+def _clean_editor_title(title: str) -> str:
+    return _strip_dirty_markers(_strip_app_suffix(_strip_dirty_markers(title)))
+
+
 def _parse_editor_title(title: str, project_first: bool) -> tuple[str, str]:
     """Return ``(project, file)`` from an editor title, in either order.
 
@@ -212,8 +317,11 @@ def _parse_editor_title(title: str, project_first: bool) -> tuple[str, str]:
     extension is taken as the file, so the order only matters as a fallback
     when no part does (a welcome screen, a settings tab, ...).
     """
-    text = _strip_app_suffix(title.strip().lstrip("●*").strip())
-    parts = [part.strip() for part in _SEPARATOR_RE.split(text) if part.strip()]
+    text = _clean_editor_title(title)
+    if _is_bare_app_title(text, _EDITOR_APP_TITLES):
+        return "", ""
+    parts = [_strip_dirty_markers(part) for part in _SEPARATOR_RE.split(text)]
+    parts = [part for part in parts if part]
     if not parts:
         return "", ""
 
@@ -235,14 +343,39 @@ def _parse_editor_title(title: str, project_first: bool) -> tuple[str, str]:
     return _without_bracket(project), _without_bracket(detail)
 
 
-def _classify_editor(win: WindowInfo, rules: Rules, app: str, project_first: bool = False) -> Classified:
+def _classify_editor(win: WindowInfo, app: str, category: str, project_first: bool = False) -> Classified:
     project, file_part = _parse_editor_title(win.title, project_first)
-    return Classified(category="editor", app=app, project=project, detail=file_part, ext=_extension_of(file_part))
+    return Classified(
+        kind="editor",
+        category=category,
+        app=app,
+        project=project,
+        detail=file_part,
+        ext=_extension_of(file_part),
+    )
 
 
 #: Title written by ``pytime auto shell-init``: ``<command> @ <project dir>``.
 _COMMAND_TITLE_RE = re.compile(r"^(?P<cmd>.+?) @ (?P<path>[~/].*)$")
 
+
+def _ai_terminal_key(text: str) -> str:
+    for key, pattern in _AI_TITLE_PATTERNS:
+        if pattern.search(text):
+            return key
+    return ""
+
+
+def _terminal_label(app: str, ai_key: str) -> str:
+    return f"{app} ({AI_TERMINAL_LABELS[ai_key]})" if ai_key else app
+
+
+def _terminal_category(base_category: str, override: Optional[str], ai_key: str) -> str:
+    if override is not None:
+        return override
+    if ai_key:
+        return "ai"
+    return base_category
 
 
 def project_root_name(path_text: str) -> str:
@@ -271,47 +404,61 @@ def project_root_name(path_text: str) -> str:
     return "" if name in ("", "~") else name
 
 
-def _classify_terminal(win: WindowInfo, app: str) -> Classified:
+def _classify_terminal(win: WindowInfo, app: str, base_category: str, override: Optional[str]) -> Classified:
     """What the focused tab runs, and where; from /proc when possible, else its title."""
     context = procinfo.terminal_context(win.pid)
     if context is not None and context.program in procinfo.PASSTHROUGH and context.title:
         # ssh inside tmux: the pane's own title is the only clue left.
-        return _classify_terminal_title(WindowInfo(title=context.title, wm_class=win.wm_class), app)
+        return _classify_terminal_title(
+            WindowInfo(title=context.title, wm_class=win.wm_class), app, base_category, override
+        )
     if context is not None and context.program not in procinfo.PASSTHROUGH:
         detail = f"{context.program} {context.file}".strip() if context.program else "shell"
-        label = f"{app} (Claude Code)" if context.program == "claude" else app
+        ai_key = context.program if context.program in AI_TERMINAL_LABELS else ""
         return Classified(
-            category="terminal",
-            app=label,
+            kind="terminal",
+            category=_terminal_category(base_category, override, ai_key),
+            app=_terminal_label(app, ai_key),
             project=project_root_name(context.cwd),
             detail=detail,
             ext=_extension_of(context.file),
         )
-    return _classify_terminal_title(win, app)
+    return _classify_terminal_title(win, app, base_category, override)
 
 
-def _classify_terminal_title(win: WindowInfo, app: str) -> Classified:
+def _classify_terminal_title(win: WindowInfo, app: str, base_category: str, override: Optional[str]) -> Classified:
     title = win.title.strip()
     match = _COMMAND_TITLE_RE.match(title)
+    ai_key = ""
     if match:
         command = match.group("cmd").strip()
         path_text = match.group("path").strip()
         words = command.split()
         program = Path(words[0]).name.lower() if words else ""
-        is_claude = program == "claude"
+        if program in AI_TERMINAL_LABELS:
+            ai_key = program
+        detection_text = title.replace(path_text, "")
     else:
         command, program = "", ""
         path_match = _PATH_RE.search(title)
         path_text = path_match.group(1) if path_match else ""
-        is_claude = re.search(r"\bclaude\b", title.replace(path_text, "").lower()) is not None
+        detection_text = title.replace(path_text, "") if path_text else title
+    if not ai_key:
+        ai_key = _ai_terminal_key(detection_text)
 
     project = project_root_name(path_text) if path_text else ""
     detail, ext = (command or title), ""
     if program in procinfo.TERMINAL_EDITORS and len(command.split()) > 1:
         detail = command.split()[-1].rsplit("/", 1)[-1]
         ext = _extension_of(detail)
-    label = f"{app} (Claude Code)" if is_claude else app
-    return Classified(category="terminal", app=label, project=project, detail=detail, ext=ext)
+    return Classified(
+        kind="terminal",
+        category=_terminal_category(base_category, override, ai_key),
+        app=_terminal_label(app, ai_key),
+        project=project,
+        detail=detail,
+        ext=ext,
+    )
 
 
 def _site_matches(needle: str, lowered: str) -> bool:
@@ -324,40 +471,46 @@ def _site_matches(needle: str, lowered: str) -> bool:
 #: "path at main · owner/repo", or a repo home page's "owner/repo: about".
 _GITHUB_TRAILING_RE = re.compile(r"·\s*[\w.-]+/(?P<repo>[\w.-]+)\s*$")
 _GITHUB_LEADING_RE = re.compile(r"^(?:github - )?[\w.-]+/(?P<repo>[\w.-]+)(?::\s|$)", re.I)
-#: GitLab: "Issues · group / sub / project · GitLab".
-_GITLAB_RE = re.compile(r"·\s*(?P<path>[^·]+?)\s*·\s*gitlab\s*$", re.I)
-#: Jira: "[ABC-123] Title - Jira".
-_JIRA_RE = re.compile(r"\[(?P<key>[A-Z][A-Z0-9]+)-\d+\]")
+#: GitLab: "Issues · group / sub / project · GitLab" or "project · GitLab".
+_GITLAB_RE = re.compile(r"(?:^|·)\s*(?P<path>[^·]+?)\s*·\s*gitlab\s*$", re.I)
+#: Jira: "[ABC-123] Title" or a leading "ABC-123 / Title" (no "Jira" word needed).
+_JIRA_BRACKET_RE = re.compile(r"\[(?P<key>[A-Z][A-Z0-9]+)-\d+\]")
+_JIRA_LEADING_RE = re.compile(r"^\s*(?P<key>[A-Z][A-Z0-9]+)-\d+(?=\s|/|[:—–-]|$)")
 
 
-def _site_project(page_title: str) -> str:
-    """A repository or issue-tracker project named in the tab title, if any."""
+def _site_project(page_title: str) -> tuple[str, str]:
+    """A repository or issue-tracker project named in the tab title, and its category."""
     for pattern in (_GITHUB_TRAILING_RE, _GITHUB_LEADING_RE):
         match = pattern.search(page_title)
         if match:
-            return match.group("repo")
+            return match.group("repo"), "development"
     match = _GITLAB_RE.search(page_title)
     if match:
-        return match.group("path").split("/")[-1].strip()
-    if "jira" in page_title.lower():
-        match = _JIRA_RE.search(page_title)
+        return match.group("path").split("/")[-1].strip(), "development"
+    for pattern in (_JIRA_BRACKET_RE, _JIRA_LEADING_RE):
+        match = pattern.search(page_title)
         if match:
-            return match.group("key")
-    return ""
+            return match.group("key"), "development"
+    return "", ""
 
 
-def _classify_browser(win: WindowInfo, rules: Rules, app: str) -> Classified:
-    page_title = _strip_app_suffix(win.title)
-    if page_title.lower() in _APP_SUFFIXES:
-        page_title = ""  # a new/blank tab: the title is just the browser's name
-    project = _site_project(page_title)
+def _classify_browser(
+    win: WindowInfo, rules: Rules, app: str, base_category: str, override: Optional[str]
+) -> Classified:
+    page_title = _strip_dirty_markers(_strip_app_suffix(_strip_dirty_markers(win.title)))
+    if _is_bare_app_title(page_title, _BROWSER_APP_TITLES) or page_title.lower() in _BLANK_BROWSER_TITLES:
+        page_title = ""
+    project, category = _site_project(page_title)
     if not project:
         lowered = page_title.lower()
-        for needle, label in rules.sites.items():
+        for needle, rule in rules.sites.items():
             if _site_matches(needle, lowered):
-                project = label
+                project = rule.project
+                category = rule.category
                 break
-    return Classified(category="browser", app=app, project=project, detail=page_title, ext="")
+    if not category:
+        category = override if override is not None else base_category
+    return Classified(kind="browser", category=category, app=app, project=project, detail=page_title, ext="")
 
 
 #: Invisible characters: bidi controls (LRM/RLM, embeddings, isolates) that
@@ -378,6 +531,18 @@ def _strip_controls(text: str) -> str:
     return _CONTROLS_RE.sub("", _WHITESPACE_CONTROLS_RE.sub(" ", text))
 
 
+def _category_for_class(rules: Rules, wm_class: str, kind: str) -> str:
+    return rules.app_categories.get(
+        wm_class, activity_catalog.DEFAULT_CATEGORY_BY_KIND.get(kind, "other")
+    )
+
+
+def _override_for_class(rules: Rules, wm_class: str) -> Optional[str]:
+    if wm_class in rules.app_category_overrides:
+        return rules.app_categories.get(wm_class)
+    return None
+
+
 def _classify(win: WindowInfo, rules: Rules) -> Classified:
     wm_class = (win.wm_class or "").lower()
     app = rules.app_labels.get(wm_class, win.wm_class or "Unknown")
@@ -386,23 +551,31 @@ def _classify(win: WindowInfo, rules: Rules) -> Classified:
     if is_jetbrains and wm_class not in rules.app_labels:
         app = "JetBrains " + wm_class[len("jetbrains-"):].replace("-", " ").title()
     if wm_class in rules.editor_classes or is_jetbrains:
-        return _classify_editor(win, rules, app, project_first=is_jetbrains)
+        category = _category_for_class(rules, wm_class, "editor")
+        return _classify_editor(win, app, category, project_first=is_jetbrains)
     if wm_class in rules.terminal_classes:
-        return _classify_terminal(win, app if app != "Unknown" else "Terminal")
+        base = _category_for_class(rules, wm_class, "terminal")
+        return _classify_terminal(
+            win, app if app != "Unknown" else "Terminal", base, _override_for_class(rules, wm_class)
+        )
     if wm_class in rules.browser_classes:
-        return _classify_browser(win, rules, app if app != "Unknown" else "Browser")
+        base = _category_for_class(rules, wm_class, "browser")
+        return _classify_browser(
+            win, rules, app if app != "Unknown" else "Browser", base, _override_for_class(rules, wm_class)
+        )
     project = rules.app_projects.get(wm_class, "")
     if project and wm_class not in rules.app_labels:
         app = project
-    return Classified(category="other", app=app, project=project, detail=win.title.strip(), ext="")
+    category = _category_for_class(rules, wm_class, "app")
+    return Classified(kind="app", category=category, app=app, project=project, detail=win.title.strip(), ext="")
 
 
 def classify_window(win: WindowInfo, rules: Optional[Rules] = None) -> Optional[Classified]:
-    """Classify a raw window into a category, app, project, file/page, and extension.
+    """Classify a raw window into a kind, category, app, project, file/page, and extension.
 
     Returns ``None`` for a window the rules say to ignore. A redacted window
-    keeps its category and app (so the time still counts) but loses
-    everything derived from its title.
+    keeps its kind and app (so the time still counts) but loses everything
+    derived from its title, including its category.
     """
     rules = rules or Rules()
     title = _strip_controls(_BIDI_CONTROLS_RE.sub("", win.title or "")).strip()
@@ -414,17 +587,27 @@ def classify_window(win: WindowInfo, rules: Optional[Rules] = None) -> Optional[
     # Not everything in it comes from the title (procinfo reads /proc), so
     # clean the result rather than only the input.
     classified = Classified(
-        category=classified.category,
+        kind=_strip_controls(classified.kind),
+        category=_strip_controls(classified.category),
         app=_strip_controls(classified.app),
         project=_strip_controls(classified.project),
         detail=_strip_controls(classified.detail),
         ext=_strip_controls(classified.ext),
     )
     if action == "redact":
-        return Classified(category=classified.category, app=classified.app, project="", detail="", ext="")
+        wm_class = (win.wm_class or "").lower()
+        return Classified(
+            kind=classified.kind,
+            category=_category_for_class(rules, wm_class, classified.kind),
+            app=classified.app,
+            project="",
+            detail="",
+            ext="",
+        )
     canonical = rules.projects.get(classified.project.lower()) if classified.project else None
     if canonical:
         classified = Classified(
+            kind=classified.kind,
             category=classified.category,
             app=classified.app,
             project=canonical,
