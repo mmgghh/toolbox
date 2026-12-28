@@ -115,8 +115,13 @@ def test_auto_status_reports_running_entry(db, runner):
     assert result.exit_code == 0, result.output
     payload = json.loads(result.stdout)
     assert payload["running"] is True
+    assert payload["kind"] == "editor"
+    assert payload["category"] == "development"
     assert payload["project"] == "toolbox"
     assert payload["detail"] == "pytime.py"
+    text = runner.invoke(time_cli, ["auto", "status"])
+    assert "Kind: editor" in text.output
+    assert "Category: development" in text.output
 
 
 def test_auto_report_ungrouped(runner, db):
@@ -125,6 +130,8 @@ def test_auto_report_ungrouped(runner, db):
     assert result.exit_code == 0, result.output
     rows = json.loads(result.stdout)
     assert len(rows) == 3
+    assert {row["kind"] for row in rows} == {"editor", "browser"}
+    assert {row["category"] for row in rows} == {"development", "ai"}
     assert {row["project"] for row in rows} == {"toolbox", "ChatGPT"}
 
 
@@ -145,6 +152,38 @@ def test_auto_report_filters_by_category(runner, db):
     assert rows[0]["app"] == "Chrome"
 
 
+def test_auto_report_filters_and_groups_by_kind_and_category(runner, db):
+    _seed(db)
+    by_kind = json.loads(runner.invoke(time_cli, ["auto", "report", "--kind", "browser", "--format", "json"]).stdout)
+    assert [r["app"] for r in by_kind] == ["Chrome"]
+    by_cat = json.loads(runner.invoke(time_cli, ["auto", "report", "--category", "ai", "--format", "json"]).stdout)
+    assert {r["category"] for r in by_cat} == {"ai"}
+    grouped = json.loads(
+        runner.invoke(time_cli, ["auto", "report", "-g", "kind", "-g", "category", "--format", "json"]).stdout
+    )
+    assert grouped
+    assert {(r["kind"], r["category"]) for r in grouped} == {
+        ("editor", "development"),
+        ("browser", "ai"),
+    }
+
+
+def test_auto_report_filters_by_custom_category_case_insensitively(runner, db):
+    _seed(db)
+    conn = connect(resolve_db_path(None))
+    conn.execute(
+        "INSERT INTO activity_entries (kind, category, app, project, detail, ext, start_ts, end_ts) "
+        "VALUES ('app', 'learning', 'Anki', '', '', '', ?, ?)",
+        (1_700_002_000.0, 1_700_002_100.0),
+    )
+    conn.commit()
+    conn.close()
+    rows = json.loads(runner.invoke(time_cli, ["auto", "report", "--category", "LEARNING", "--format", "json"]).stdout)
+    assert [r["app"] for r in rows] == ["Anki"]
+    assert {r["kind"] for r in rows} == {"app"}
+    assert {r["category"] for r in rows} == {"learning"}
+
+
 def test_auto_report_search_and_no_project(runner, db):
     _seed(db)
     found = json.loads(runner.invoke(time_cli, ["auto", "report", "-q", "b.m", "--format", "json"]).stdout)
@@ -160,6 +199,15 @@ def test_auto_delete_by_filter(runner, db):
     assert "Deleted 1" in result.output
     rows = json.loads(runner.invoke(time_cli, ["auto", "report", "--format", "json"]).stdout)
     assert {row["app"] for row in rows} == {"VS Code"}
+
+
+def test_auto_delete_by_kind(runner, db):
+    _seed(db)
+    result = runner.invoke(time_cli, ["auto", "delete", "--kind", "browser", "--yes"])
+    assert result.exit_code == 0, result.output
+    assert "Deleted 1" in result.output
+    rows = json.loads(runner.invoke(time_cli, ["auto", "report", "--format", "json"]).stdout)
+    assert {row["kind"] for row in rows} == {"editor"}
 
 
 def test_auto_delete_requires_filter_or_all(runner, db):
@@ -204,6 +252,8 @@ def test_auto_probe_prints_raw_and_classified(runner, db, monkeypatch):
     assert result.exit_code == 0, result.output
     payload = json.loads(result.stdout)
     assert payload["raw"]["wm_class"] == "jetbrains-pycharm-ce"
+    assert payload["classified"]["kind"] == "editor"
+    assert payload["classified"]["category"] == "development"
     assert payload["classified"]["project"] == "toolbox"
     assert payload["classified"]["ext"] == "py"
 
@@ -244,13 +294,20 @@ def test_auto_report_min_seconds_folds_quick_switches(runner, db):
 
 
 def test_auto_today_summarizes_projects_and_apps(runner, db):
-    _seed_today(db, [("toolbox", "PyCharm", 0, 60), ("Claude", "Claude", 60, 90)])
+    _seed_today(db, [("toolbox", "PyCharm", 0, 60), ("Claude", "Claude", 60, 90, "app", "ai")])
     payload = json.loads(runner.invoke(time_cli, ["auto", "today", "--json"]).stdout)
     assert round(payload["total_hours"], 2) == 1.5
     assert payload["projects"][0]["project"] == "toolbox"
     assert payload["projects"][0]["share"] == "67%"
+    assert [(row["category"], row["share"]) for row in payload["categories"]] == [
+        ("development", "67%"),
+        ("ai", "33%"),
+    ]
     table = runner.invoke(time_cli, ["auto", "today"])
     assert "Auto-tracked today: 01:30" in table.output
+    assert "category" in table.output
+    assert "development" in table.output
+    assert "ai" in table.output
 
 
 def test_auto_suggest_then_apply_creates_manual_entries_once(runner, db):
@@ -595,6 +652,7 @@ def test_watch_heartbeats_open_entry(runner, db, monkeypatch):
 
     result = _run_watch(runner, monkeypatch, clock, on_tick)
     assert result.exit_code == 0, result.output
+    assert "VS Code [editor/development] project=toolbox" in result.stderr
     # A heartbeat roughly every minute (rounded up to the next 5s tick).
     beats = sorted(set(seen))
     assert len(beats) == 3

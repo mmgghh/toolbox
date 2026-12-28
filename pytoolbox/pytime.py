@@ -371,6 +371,7 @@ def activity_record_to_row(record: ActivityRecord, include_end: bool = True) -> 
     start_triplet = format_dt_triplet(record.start_dt)
     row: dict[str, object] = {
         "id": record.entry_id,
+        "kind": record.kind,
         "category": record.category,
         "app": record.app,
         "project": record.project or "",
@@ -493,7 +494,9 @@ def group_activity_records(
     calendar: str,
 ) -> tuple[list[dict[str, object]], list[str]]:
     """Group auto-tracked activity entries and return aggregated rows with headers."""
-    return _group_records_generic(records, set(group_by), ("category", "app", "project", "ext"), calendar)
+    return _group_records_generic(
+        records, set(group_by), ("kind", "category", "app", "project", "ext"), calendar
+    )
 
 
 @click.group(cls=AliasedGroup, context_settings=CONTEXT_SETTINGS)
@@ -730,6 +733,7 @@ _RECORD_HEADERS = [
 #: Columns of an ungrouped ``pytime auto report``, one row per activity entry.
 _ACTIVITY_HEADERS = [
     "id",
+    "kind",
     "category",
     "app",
     "project",
@@ -1228,7 +1232,9 @@ def _normalize_group_by(group_by: tuple[str, ...]) -> list[str]:
 
 
 def _normalize_activity_group_by(group_by: tuple[str, ...]) -> list[str]:
-    return _normalize_group_by_fields(group_by, {"category", "app", "project", "ext", "year", "month", "day"})
+    return _normalize_group_by_fields(
+        group_by, {"kind", "category", "app", "project", "ext", "year", "month", "day"}
+    )
 
 
 def _validate_regex(pattern: str, enabled: bool) -> None:
@@ -1660,8 +1666,8 @@ def watch(interval: float, idle_timeout: float, quiet: bool) -> None:
                     if new_key is None:
                         click.echo(f"(paused: {pause_reason})", err=True)
                     elif not quiet:
-                        _kind, category, app, project, detail, _ext = new_key
-                        label = f"{app} [{category}] project={project or '-'}"
+                        kind, category, app, project, detail, _ext = new_key
+                        label = f"{app} [{kind}/{category}] project={project or '-'}"
                         if detail:
                             label += f" | {detail[:80]}"
                         click.echo(label, err=True)
@@ -1699,6 +1705,7 @@ def auto_status(as_json: bool) -> None:
     record = records[-1]
     elapsed = record.duration_hours * 3600
     payload = {
+        "kind": record.kind,
         "category": record.category,
         "app": record.app,
         "project": record.project or "",
@@ -1712,6 +1719,8 @@ def auto_status(as_json: bool) -> None:
         console.emit_json({"running": True, **payload})
         return
     console.result(f"App: {payload['app']}")
+    console.result(f"Kind: {payload['kind']}")
+    console.result(f"Category: {payload['category']}")
     console.result(f"Project: {payload['project']}")
     if payload["detail"]:
         console.result(f"Detail: {payload['detail']}")
@@ -1725,9 +1734,17 @@ _ACTIVITY_FILTER_OPTIONS = (
     click.option("--no-project", is_flag=True, help="Only entries with no project."),
     click.option("--app", type=str, help="App filter, substring (optional)."),
     click.option(
+        "--kind",
+        type=click.Choice(["editor", "terminal", "browser", "app"], case_sensitive=False),
+        help="Kind filter (editor, terminal, browser, app; optional).",
+    ),
+    click.option(
         "--category",
         type=str,
-        help="Category filter (built-in or custom slug; optional).",
+        help=(
+            "Rich category filter: development, ai, documents, communication, media, system, "
+            "browsing, other, or a custom slug (optional)."
+        ),
     ),
     click.option("--ext", type=str, help="File extension filter (optional)."),
     click.option(
@@ -1761,6 +1778,7 @@ def _activity_filters(
     project: Optional[str],
     no_project: bool,
     app: Optional[str],
+    kind: Optional[str],
     category: Optional[str],
     ext: Optional[str],
     search: Optional[str],
@@ -1787,6 +1805,9 @@ def _activity_filters(
         if value:
             clauses.append(f"{column} LIKE ? ESCAPE '\\' COLLATE NOCASE")
             params.append(f"%{escape_like(value)}%")
+    if kind:
+        clauses.append("kind = ?")
+        params.append(kind.lower())
     if category:
         clauses.append("category = ?")
         params.append(category.lower())
@@ -1821,7 +1842,7 @@ def _activity_filters(
     "--group-by",
     "group_by",
     multiple=True,
-    help="Group by fields (category, app, project, ext, year, month, day).",
+    help="Group by fields (kind, category, app, project, ext, year, month, day).",
 )
 @format_option()
 @click.option("-o", "--output", type=str, help="Write the report to this file instead of stdout.")
@@ -1838,6 +1859,7 @@ def auto_report(
     project: Optional[str],
     no_project: bool,
     app: Optional[str],
+    kind: Optional[str],
     category: Optional[str],
     ext: Optional[str],
     search: Optional[str],
@@ -1861,8 +1883,10 @@ def auto_report(
     \b
     Examples:
       pytime auto report --interval "7 days"
-      pytime auto report -g app -g project
-      pytime auto report --category editor -g ext
+      pytime auto report -g kind -g category
+      pytime auto report --kind browser -g app
+      pytime auto report --category ai -g project
+      pytime auto report --category development -g ext
       pytime auto report -q chatgpt                # search captured titles
       pytime auto report --no-project -g app       # what's still unattributed
       pytime auto report --format json
@@ -1875,7 +1899,7 @@ def auto_report(
 
     calendar_value, allow_fallback = parse_calendar(calendar)
     clauses, params = _activity_filters(
-        entry_id, project, no_project, app, category, ext, search,
+        entry_id, project, no_project, app, kind, category, ext, search,
         interval_value, start_value, end_value, calendar_value, allow_fallback,
     )
 
@@ -1942,7 +1966,7 @@ def _share_rows(records: Sequence[ActivityRecord], field_name: str, total: float
 @click.option("--top", type=int, default=10, show_default=True, help="Rows per table.")
 @click.option("--json", "as_json", is_flag=True, help="Print as JSON.")
 def auto_today(days: int, top: int, as_json: bool) -> None:
-    """Summarize today's auto-tracked time by project and by app.
+    """Summarize today's auto-tracked time by project, category, and app.
 
     \b
     Examples:
@@ -1954,11 +1978,18 @@ def auto_today(days: int, top: int, as_json: bool) -> None:
     records = _clip_to(_fetch_activity_since(start), start)
     total = sum(record.duration_hours for record in records)
     projects = _share_rows(records, "project", total, top)
+    categories = _share_rows(records, "category", total, top)
     apps = _share_rows(records, "app", total, top)
 
     if as_json:
         console.emit_json(
-            {"since": start.isoformat(), "total_hours": round(total, 4), "projects": projects, "apps": apps}
+            {
+                "since": start.isoformat(),
+                "total_hours": round(total, 4),
+                "projects": projects,
+                "categories": categories,
+                "apps": apps,
+            }
         )
         return
     if not records:
@@ -1968,6 +1999,8 @@ def auto_today(days: int, top: int, as_json: bool) -> None:
     console.result(f"Auto-tracked {label}: {format_hours_minutes(total)} ({format_total_value(round(total, 2))} h)")
     console.result("")
     console.result(render_table(projects, ["project", "hours", "time", "share"]))
+    console.result("")
+    console.result(render_table(categories, ["category", "hours", "time", "share"]))
     console.result("")
     console.result(render_table(apps, ["app", "hours", "time", "share"]))
 
@@ -2223,6 +2256,7 @@ def auto_delete(
     project: Optional[str],
     no_project: bool,
     app: Optional[str],
+    kind: Optional[str],
     category: Optional[str],
     ext: Optional[str],
     search: Optional[str],
@@ -2242,13 +2276,14 @@ def auto_delete(
     \b
     Examples:
       pytime auto delete --id 12
+      pytime auto delete --kind browser --yes
       pytime auto delete --app Chrome -q "YouTube" --yes
       pytime auto delete --interval "1 hour"
       pytime auto delete --all --yes
     """
     calendar_value, allow_fallback = parse_calendar(calendar)
     clauses, params = _activity_filters(
-        entry_id, project, no_project, app, category, ext, search,
+        entry_id, project, no_project, app, kind, category, ext, search,
         interval_value, start_value, end_value, calendar_value, allow_fallback,
     )
     if not clauses and not delete_all:
@@ -2316,6 +2351,7 @@ def auto_probe(delay: float) -> None:
             "classified": None
             if classified is None
             else {
+                "kind": classified.kind,
                 "category": classified.category,
                 "app": classified.app,
                 "project": classified.project,
