@@ -170,7 +170,7 @@ def _init_schema(conn: sqlite3.Connection) -> None:
     columns = {row[1] for row in conn.execute("PRAGMA table_info(activity_entries)")}
     if "last_seen_ts" not in columns:
         conn.execute("ALTER TABLE activity_entries ADD COLUMN last_seen_ts REAL")
-    if "kind" not in columns:
+    if _needs_activity_migration(conn, columns):
         _migrate_activity_kind_category(conn)
     conn.execute("CREATE INDEX IF NOT EXISTS idx_activity_entries_start ON activity_entries(start_ts)")
     conn.execute("CREATE INDEX IF NOT EXISTS idx_activity_entries_end ON activity_entries(end_ts)")
@@ -181,23 +181,54 @@ def _init_schema(conn: sqlite3.Connection) -> None:
     conn.commit()
 
 
+def _needs_activity_migration(conn: sqlite3.Connection, columns: set[str]) -> bool:
+    """Whether the pre-taxonomy schema or an interrupted backfill still needs repair."""
+    if "kind" not in columns:
+        return True
+    empty = conn.execute(
+        "SELECT 1 FROM activity_entries WHERE kind = '' OR kind IS NULL LIMIT 1"
+    ).fetchone()
+    return empty is not None
+
+
 def _migrate_activity_kind_category(conn: sqlite3.Connection) -> None:
     """Add ``kind`` and recompute rich ``category`` on a pre-taxonomy table.
 
     Old rows stored ``editor``/``terminal``/``browser``/``other`` in
     ``category``; ``other`` was the app kind. Existing ids, timestamps and
-    every other column stay untouched, and running this once is enough.
+    every other column stay untouched. The ``ALTER`` and backfill share one
+    explicit transaction so a crash cannot leave ``kind`` added but blank,
+    and rerunning recovers any database left in that state by older code.
     """
-    conn.execute("ALTER TABLE activity_entries ADD COLUMN kind TEXT NOT NULL DEFAULT ''")
-    rows = conn.execute("SELECT id, category, app, project, detail FROM activity_entries").fetchall()
-    for entry_id, legacy_category, app, project, detail in rows:
-        legacy = (legacy_category or "").strip().lower()
-        kind = legacy if legacy in ("editor", "terminal", "browser") else "app"
-        category = legacy_activity_category(kind, app, project, detail)
-        conn.execute(
-            "UPDATE activity_entries SET kind = ?, category = ? WHERE id = ?",
-            (kind, category, entry_id),
-        )
+    if conn.in_transaction:
+        conn.commit()
+    conn.execute("BEGIN IMMEDIATE")
+    try:
+        columns = {row[1] for row in conn.execute("PRAGMA table_info(activity_entries)")}
+        if "kind" not in columns:
+            conn.execute("ALTER TABLE activity_entries ADD COLUMN kind TEXT NOT NULL DEFAULT ''")
+        rows = conn.execute(
+            "SELECT id, kind, category, app, project, detail FROM activity_entries"
+        ).fetchall()
+        kinds = ("editor", "terminal", "browser", "app")
+        legacy_kinds = ("editor", "terminal", "browser")
+        for entry_id, existing_kind, legacy_category, app, project, detail in rows:
+            current_kind = (existing_kind or "").strip().lower()
+            legacy = (legacy_category or "").strip().lower()
+            if current_kind in kinds and legacy not in legacy_kinds:
+                continue
+            kind = current_kind if current_kind in kinds else (
+                legacy if legacy in legacy_kinds else "app"
+            )
+            category = legacy_activity_category(kind, app, project, detail)
+            conn.execute(
+                "UPDATE activity_entries SET kind = ?, category = ? WHERE id = ?",
+                (kind, category, entry_id),
+            )
+        conn.commit()
+    except BaseException:
+        conn.rollback()
+        raise
 
 
 def _regexp(pattern: str, value: Optional[str]) -> int:
@@ -1728,6 +1759,15 @@ def auto_status(as_json: bool) -> None:
     console.result(f"Elapsed: {payload['elapsed']} ({format_hours_minutes(record.duration_hours)})")
 
 
+class _StrippedChoice(click.Choice):
+    """A Click choice that ignores surrounding whitespace before validating."""
+
+    def convert(self, value, param, ctx):
+        if isinstance(value, str):
+            value = value.strip()
+        return super().convert(value, param, ctx)
+
+
 _ACTIVITY_FILTER_OPTIONS = (
     click.option("-i", "--id", "entry_id", type=int, help="Entry id filter (optional)."),
     click.option("-p", "--project", type=str, help="Project filter, substring (optional)."),
@@ -1735,7 +1775,7 @@ _ACTIVITY_FILTER_OPTIONS = (
     click.option("--app", type=str, help="App filter, substring (optional)."),
     click.option(
         "--kind",
-        type=click.Choice(["editor", "terminal", "browser", "app"], case_sensitive=False),
+        type=_StrippedChoice(["editor", "terminal", "browser", "app"], case_sensitive=False),
         help="Kind filter (editor, terminal, browser, app; optional).",
     ),
     click.option(
@@ -1807,10 +1847,10 @@ def _activity_filters(
             params.append(f"%{escape_like(value)}%")
     if kind:
         clauses.append("kind = ?")
-        params.append(kind.lower())
+        params.append(kind.strip().lower())
     if category:
         clauses.append("category = ?")
-        params.append(category.lower())
+        params.append(category.strip().lower())
     if ext:
         clauses.append("ext = ?")
         params.append(ext.lower().lstrip("."))

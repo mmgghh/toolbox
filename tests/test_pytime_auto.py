@@ -178,10 +178,14 @@ def test_auto_report_filters_by_custom_category_case_insensitively(runner, db):
     )
     conn.commit()
     conn.close()
-    rows = json.loads(runner.invoke(time_cli, ["auto", "report", "--category", "LEARNING", "--format", "json"]).stdout)
+    rows = json.loads(runner.invoke(time_cli, ["auto", "report", "--category", "  LEARNING  ", "--format", "json"]).stdout)
     assert [r["app"] for r in rows] == ["Anki"]
     assert {r["kind"] for r in rows} == {"app"}
     assert {r["category"] for r in rows} == {"learning"}
+    by_kind = json.loads(
+        runner.invoke(time_cli, ["auto", "report", "--kind", "  BROWSER  ", "--format", "json"]).stdout
+    )
+    assert [r["app"] for r in by_kind] == ["Chrome"]
 
 
 def test_auto_report_search_and_no_project(runner, db):
@@ -513,6 +517,12 @@ def test_schema_migration_adds_kind_and_rich_category(tmp_path):
         (4, "browser", "Chrome", "ChatGPT", "ChatGPT", "", 260.0, 320.0),
         (5, "browser", "Chrome", "", "", "", 320.0, 350.0),
         (6, "other", "some-random-app", "", "whatever", "", 350.0, 410.0),
+        (7, "editor", "VS Code", "toolbox", "open.py", "py", 410.0, None),
+        (8, "other", "KeePassXC", "", "", "", 450.0, 500.0),
+        (9, "browser", "Chrome", "toolbox",
+         "Add auto tracking · Pull Request #7 · mmgghh/toolbox", "", 500.0, 560.0),
+        (10, "browser", "Chrome", "shop", "Issues · group / sub / shop · GitLab", "", 560.0, 620.0),
+        (11, "browser", "Chrome", "NWMS", "[NWMS-6871] title", "", 620.0, 680.0),
     ]
     old.executemany(
         "INSERT INTO activity_entries "
@@ -544,11 +554,21 @@ def test_schema_migration_adds_kind_and_rich_category(tmp_path):
         (4, "browser", "ai"),
         (5, "browser", "browsing"),
         (6, "app", "other"),
+        (7, "editor", "development"),
+        (8, "app", "system"),
+        (9, "browser", "development"),
+        (10, "browser", "development"),
+        (11, "browser", "development"),
     ]
     assert [
         (r["id"], r["app"], r["project"], r["detail"], r["ext"], r["start_ts"], r["end_ts"]) for r in rows
     ] == [(row[0], *row[2:]) for row in legacy_rows]
     assert all(r["last_seen_ts"] is None for r in rows)
+    open_row = next(r for r in rows if r["id"] == 7)
+    assert open_row["end_ts"] is None and open_row["last_seen_ts"] is None
+    keepass = next(r for r in rows if r["id"] == 8)
+    assert (keepass["kind"], keepass["category"], keepass["project"],
+            keepass["detail"], keepass["ext"]) == ("app", "system", "", "", "")
 
     manual = [dict(row) for row in conn.execute("SELECT * FROM time_entries")]
     assert manual == [{"id": 1, "project": "manual", "task": "keep me", "start_ts": 10.0, "end_ts": 20.0}]
@@ -559,6 +579,99 @@ def test_schema_migration_adds_kind_and_rich_category(tmp_path):
         dict(row) for row in again.execute("SELECT * FROM activity_entries ORDER BY id")
     ] == rows
     again.close()
+
+
+def test_schema_migration_recovers_partial_kind_backfill(tmp_path):
+    import sqlite3
+
+    path = tmp_path / "partial.db"
+    old = sqlite3.connect(str(path))
+    old.execute(
+        "CREATE TABLE activity_entries (id INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT NOT NULL DEFAULT '', "
+        "category TEXT NOT NULL, app TEXT NOT NULL, project TEXT, detail TEXT, ext TEXT, start_ts REAL NOT NULL, "
+        "end_ts REAL, last_seen_ts REAL)"
+    )
+    old.executemany(
+        "INSERT INTO activity_entries "
+        "(id, kind, category, app, project, detail, ext, start_ts, end_ts) "
+        "VALUES (?, '', ?, ?, ?, ?, ?, ?, ?)",
+        [
+            (1, "editor", "VS Code", "toolbox", "x.py", "py", 100.0, 160.0),
+            (2, "browser", "Chrome", "NWMS", "[NWMS-6871] title", "", 160.0, 220.0),
+            (3, "other", "KeePassXC", "", "", "", 220.0, 280.0),
+        ],
+    )
+    old.commit()
+    old.close()
+
+    conn = connect(path)
+    rows = [dict(row) for row in conn.execute("SELECT * FROM activity_entries ORDER BY id")]
+    assert [(r["kind"], r["category"]) for r in rows] == [
+        ("editor", "development"),
+        ("browser", "development"),
+        ("app", "system"),
+    ]
+    assert [(r["app"], r["project"], r["detail"], r["ext"], r["end_ts"]) for r in rows] == [
+        ("VS Code", "toolbox", "x.py", "py", 160.0),
+        ("Chrome", "NWMS", "[NWMS-6871] title", "", 220.0),
+        ("KeePassXC", "", "", "", 280.0),
+    ]
+    conn.close()
+
+
+def test_schema_migration_is_atomic_when_backfill_fails(tmp_path, monkeypatch):
+    import sqlite3
+
+    import pytoolbox.pytime as pt
+
+    path = tmp_path / "broken.db"
+    old = sqlite3.connect(str(path))
+    old.execute(
+        "CREATE TABLE activity_entries (id INTEGER PRIMARY KEY AUTOINCREMENT, category TEXT NOT NULL, "
+        "app TEXT NOT NULL, project TEXT, detail TEXT, ext TEXT, start_ts REAL NOT NULL, end_ts REAL)"
+    )
+    old.execute("INSERT INTO activity_entries (category, app, start_ts) VALUES ('editor', 'VS Code', 1.0)")
+    old.commit()
+    old.close()
+
+    original = pt.legacy_activity_category
+
+    def boom(*args, **kwargs):
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(pt, "legacy_activity_category", boom)
+    with pytest.raises(RuntimeError, match="boom"):
+        connect(path)
+
+    check = sqlite3.connect(str(path))
+    columns = {row[1] for row in check.execute("PRAGMA table_info(activity_entries)")}
+    assert "kind" not in columns
+    assert check.execute("SELECT category, app FROM activity_entries").fetchall() == [("editor", "VS Code")]
+    check.close()
+
+    monkeypatch.setattr(pt, "legacy_activity_category", original)
+    conn = connect(path)
+    row = conn.execute("SELECT kind, category FROM activity_entries").fetchone()
+    assert (row["kind"], row["category"]) == ("editor", "development")
+    conn.close()
+
+
+def test_custom_category_rule_flows_to_report_filter(runner, db, tmp_path):
+    from pytoolbox.core.activewindow import WindowInfo
+    from pytoolbox.core.activity_rules import classify_window, load_rules
+
+    rules_path = tmp_path / "rules.json"
+    rules_path.write_text(json.dumps({"app_categories": {"my-app": "learning"}}), encoding="utf-8")
+    classified = classify_window(WindowInfo("Flashcards", "my-app"), load_rules(rules_path))
+    assert (classified.kind, classified.category) == ("app", "learning")
+    conn = connect(resolve_db_path(None))
+    advance_activity(conn, None, classified, 1_700_000_000.0)
+    advance_activity(conn, None, None, 1_700_000_120.0)
+    conn.close()
+    rows = json.loads(
+        runner.invoke(time_cli, ["auto", "report", "--category", "learning", "--format", "json"]).stdout
+    )
+    assert [(r["app"], r["category"]) for r in rows] == [("my-app", "learning")]
 
 
 def test_auto_status_ignores_entry_from_dead_watcher(runner, db):

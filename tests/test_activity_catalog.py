@@ -144,3 +144,19 @@ def test_dump_command_prints_the_catalog(runner, tmp_path, monkeypatch):
     assert "org.gnome.ptyxis" in payload["terminal_classes"]
     assert payload["app_categories"]["dbeaver"] == "development"
     assert payload == rules_to_json(Rules())
+
+
+def test_dump_command_round_trips_existing_user_rules(runner, tmp_path, monkeypatch):
+    monkeypatch.setenv("PYTIME_DB", str(tmp_path / "pytime.db"))
+    from pytoolbox.core import activity_rules
+
+    rules_path = tmp_path / "rules.json"
+    rules_path.write_text(json.dumps({"sites": {"example.com": "Example"}}), encoding="utf-8")
+    monkeypatch.setattr(activity_rules, "default_rules_path", lambda: rules_path)
+    result = runner.invoke(time_cli, ["auto", "rules", "--dump"])
+    assert result.exit_code == 0, result.output
+    dumped = json.loads(result.stdout)
+    assert dumped["sites"]["example.com"] == "Example"
+    reloaded = tmp_path / "reloaded.json"
+    reloaded.write_text(json.dumps(dumped), encoding="utf-8")
+    assert rules_to_json(load_rules(reloaded)) == dumped

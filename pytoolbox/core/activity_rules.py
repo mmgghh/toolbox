@@ -46,6 +46,10 @@ _BROWSER_APP_TITLES = frozenset(
     {app.name.lower() for app in activity_catalog.APPS if app.kind == "browser"}
     | {suffix for app in activity_catalog.APPS if app.kind == "browser" for suffix in app.suffixes}
 )
+_SITE_PROJECT_CATEGORIES = {
+    name.lower(): category
+    for name, category in activity_catalog.site_project_categories().items()
+}
 
 #: Terminal programs that are AI coding assistants, and their label suffix.
 AI_TERMINAL_LABELS = {"claude": "Claude Code", "opencode": "OpenCode", "codex": "Codex"}
@@ -58,10 +62,11 @@ _CATEGORY_RE = re.compile(r"^[a-z][a-z0-9_-]*$")
 _DIRTY_MARKERS = "●•*▪◆◦‣"
 _BLANK_BROWSER_TITLES = {"new tab", "newtab", "about:blank"}
 
+#: File extensions (``opencode.py``) must not read as an AI program name.
 _AI_TITLE_PATTERNS = (
-    ("claude", re.compile(r"\bclaude\b", re.I)),
-    ("opencode", re.compile(r"\bopencode\b|(?<!\w)oc\s*\|", re.I)),
-    ("codex", re.compile(r"\bcodex\b", re.I)),
+    ("claude", re.compile(r"(?<![\w./-])claude(?![\w./-])", re.I)),
+    ("opencode", re.compile(r"(?<![\w./-])opencode(?![\w./-])|(?<!\w)oc\s*\|", re.I)),
+    ("codex", re.compile(r"(?<![\w./-])codex(?![\w./-])", re.I)),
 )
 
 
@@ -91,10 +96,17 @@ def legacy_activity_category(
         return app_category or "development"
     if kind == "browser":
         if project:
-            lowered = project.strip().lower()
-            for name, category in activity_catalog.site_project_categories().items():
-                if name.lower() == lowered:
-                    return category
+            category = _SITE_PROJECT_CATEGORIES.get(project.strip().lower())
+            if category:
+                return category
+        detail_category = _site_project(detail or "")[1]
+        if detail_category:
+            return detail_category
+        if detail:
+            lowered_detail = detail.lower()
+            for needle, rule in DEFAULT_SITES.items():
+                if _site_matches(needle, lowered_detail):
+                    return rule.category
         return app_category or "browsing"
     if kind == "app":
         return app_category or "other"
@@ -473,7 +485,12 @@ def _classify_terminal_title(win: WindowInfo, app: str, base_category: str, over
         program = Path(words[0]).name.lower() if words else ""
         if program in AI_TERMINAL_LABELS:
             ai_key = program
-        detection_text = title.replace(path_text, "")
+            detection_text = ""
+        elif program in procinfo.TERMINAL_EDITORS:
+            # The remaining arguments are file names (e.g. ``nvim opencode.py``).
+            detection_text = ""
+        else:
+            detection_text = command
     else:
         command, program = "", ""
         path_match = _PATH_RE.search(title)
@@ -509,9 +526,9 @@ _GITHUB_TRAILING_RE = re.compile(r"·\s*[\w.-]+/(?P<repo>[\w.-]+)\s*$")
 _GITHUB_LEADING_RE = re.compile(r"^(?:github - )?[\w.-]+/(?P<repo>[\w.-]+)(?::\s|$)", re.I)
 #: GitLab: "Issues · group / sub / project · GitLab" or "project · GitLab".
 _GITLAB_RE = re.compile(r"(?:^|·)\s*(?P<path>[^·]+?)\s*·\s*gitlab\s*$", re.I)
-#: Jira: "[ABC-123] Title" or a leading "ABC-123 / Title" (no "Jira" word needed).
+#: Jira: "[ABC-123] Title" or a leading "ABC-123 / Title" / "ABC-123: Title".
 _JIRA_BRACKET_RE = re.compile(r"\[(?P<key>[A-Z][A-Z0-9]+)-\d+\]")
-_JIRA_LEADING_RE = re.compile(r"^\s*(?P<key>[A-Z][A-Z0-9]+)-\d+(?=\s|/|[:—–-]|$)")
+_JIRA_LEADING_RE = re.compile(r"^\s*(?P<key>[A-Z][A-Z0-9]+)-\d+(?=\s*[/:])")
 
 
 def _site_project(page_title: str) -> tuple[str, str]:

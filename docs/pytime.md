@@ -138,7 +138,7 @@ manual ones (until you choose to copy them over with `suggest --apply`).
 ```shell
 toolbox doctor                             # which window backend works here (see Platform support)
 pytime auto service install --now          # run the watcher now and at every login
-# only needed for tmux/ssh; see "Terminals and Claude Code" below
+# only needed for tmux/ssh; see "Terminals and AI coding tools" below
 echo 'eval "$(pytime auto shell-init bash)"' >> ~/.bashrc
 ```
 
@@ -273,7 +273,7 @@ pytime auto report -g kind -g category       # time by kind and rich category
 pytime auto report -q youtube                # search captured titles
 pytime auto report --min-seconds 0           # every stored entry, unfolded
 pytime auto delete --app Chrome -q youtube   # preview + confirm, then delete
-pytime auto delete --kind browser --yes      # preview + confirm, then delete browsers
+pytime auto delete --kind browser --yes      # delete browser entries without asking
 pytime auto delete --interval "1 hour" --yes
 pytime auto delete --all --yes               # every auto entry; manual entries are never touched
 ```
@@ -437,14 +437,17 @@ validates the file and prints this shape:
   project name, case-insensitively.
 - `app_categories` maps a window class to a rich category slug, overriding
   the built-in category (and, for terminal classes, winning over the
-  automatic Claude Code/OpenCode/Codex `ai` category). Values must be
-  lowercase slugs matching `[a-z][a-z0-9_-]*`; custom slugs are allowed and
-  work with `--category` filtering and `-g category`.
+  automatic Claude Code/OpenCode/Codex `ai` category). Setting a terminal
+  class to its built-in default `development` does not override AI detection;
+  pick another category to suppress it. Values must be lowercase slugs
+  matching `[a-z][a-z0-9_-]*`; custom slugs are allowed and work with
+  `--category` filtering and `-g category`.
 - `sites` maps a page-title substring to a project. A plain string is
   shorthand for category `browsing`; the object form
   `{"project": "...", "category": "..."}` sets a rich category. Existing
-  plain-string entries keep loading, and `rules --dump` round-trips both
-  forms.
+  plain-string entries keep loading, and `rules --dump` round-trips to the
+  same rules (an object-form site with category `browsing` normalizes to a
+  plain string).
 - `ignore` (by window class, or title regex) skips a window entirely: while
   it's focused nothing is recorded. `redact` keeps the time, kind and app but
   stores no project, title or file; its category comes from the app class's

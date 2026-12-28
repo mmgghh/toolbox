@@ -197,6 +197,13 @@ def test_jira_keys_without_the_word_jira_and_single_gitlab():
     assert (gitlab.project, gitlab.category) == ("Vosool Ejra Maliat", "development")
 
 
+def test_jira_leading_pattern_does_not_claim_ordinary_title_prefixes():
+    for title in ("COVID-19 Dashboard - Google Chrome", "ISO-8601 date format - Google Chrome"):
+        result = classify_window(WindowInfo(title, "google-chrome"))
+        assert result.project == "", title
+        assert result.category == "browsing", title
+
+
 def test_rules_categories_and_sites_object(tmp_path):
     path = tmp_path / "rules.json"
     path.write_text(json.dumps({
@@ -403,6 +410,14 @@ def test_terminal_detects_opencode_and_codex():
     assert (codex.kind, codex.category, codex.app) == ("terminal", "ai", "Kitty (Codex)")
 
 
+def test_terminal_editor_filename_is_not_an_ai_program():
+    shell = classify_window(WindowInfo("nvim opencode.py @ ~/projects/toolbox", "kitty"))
+    assert (shell.kind, shell.category, shell.app) == ("terminal", "development", "Kitty")
+    assert (shell.project, shell.detail, shell.ext) == ("toolbox", "opencode.py", "py")
+    bare = classify_window(WindowInfo("nvim opencode.py", "kitty"))
+    assert (bare.category, bare.app) == ("development", "Kitty")
+
+
 def test_terminal_editor_title_gives_file_and_extension():
     result = classify_window(WindowInfo("nvim pytime.py @ ~/projects/toolbox", "kitty"))
     assert result.detail == "pytime.py"
@@ -427,6 +442,12 @@ def test_legacy_activity_category_reconstructs_rich_categories():
     assert legacy_activity_category("terminal", "Terminal", "samt", "shell") == "development"
     assert legacy_activity_category("browser", "Chrome", "ChatGPT", "ChatGPT") == "ai"
     assert legacy_activity_category("browser", "Chrome", "", "") == "browsing"
+    assert legacy_activity_category("browser", "Chrome", "toolbox",
+                                    "Add auto tracking · Pull Request #7 · mmgghh/toolbox") == "development"
+    assert legacy_activity_category("browser", "Chrome", "shop",
+                                    "Issues · group / sub / shop · GitLab") == "development"
+    assert legacy_activity_category("browser", "Chrome", "NWMS", "[NWMS-6871] title") == "development"
+    assert legacy_activity_category("browser", "Chrome", "", "YouTube") == "media"
     assert legacy_activity_category("app", "OpenCode", "", "OpenCode") == "ai"
     assert legacy_activity_category("app", "some-random-app", "", "whatever") == "other"
 
