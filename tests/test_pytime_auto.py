@@ -270,7 +270,10 @@ def test_auto_shell_init_prints_hook(runner):
     assert result.exit_code == 0
     assert "__pytime_preexec" in result.output
     assert "CLAUDE_CODE_DISABLE_TERMINAL_TITLE=1" in result.output
-    assert "add-zsh-hook" in runner.invoke(time_cli, ["auto", "shell-init", "zsh"]).output
+    assert "OPENCODE_DISABLE_TERMINAL_TITLE=1" in result.output
+    zsh = runner.invoke(time_cli, ["auto", "shell-init", "zsh"])
+    assert "add-zsh-hook" in zsh.output
+    assert "OPENCODE_DISABLE_TERMINAL_TITLE=1" in zsh.output
 
 
 @pytest.mark.skipif(shutil.which("bash") is None, reason="needs bash")

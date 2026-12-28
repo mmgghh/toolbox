@@ -17,6 +17,8 @@ _COMMON = r"""# pytime auto: keep the terminal title as "<command> @ <project di
 #   add to your shell rc file:  eval "$(pytime auto shell-init {shell})"
 # Claude Code would otherwise replace the title with its conversation topic.
 export CLAUDE_CODE_DISABLE_TERMINAL_TITLE=1
+# OpenCode would otherwise set "OC | <session>" titles.
+export OPENCODE_DISABLE_TERMINAL_TITLE=1
 __pytime_dir() {{
   local d
   d=$(git rev-parse --show-toplevel 2>/dev/null) || d=$PWD
