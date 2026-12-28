@@ -2408,7 +2408,14 @@ def auto_rules(dump: bool) -> None:
                 "projects": {"SAMT": ["samt", "samt-backend"]},
                 "ignore": {"apps": ["org.keepassxc.keepassxc"], "titles": ["bank"]},
                 "redact": {"apps": ["thunderbird"], "titles": ["private"]},
-                "sites": {"my-site.com": "My Site"},
+                "sites": {
+                    "my-site.com": "My Site",
+                    "docs.example.com": {"project": "Docs", "category": "documents"},
+                },
+                "app_categories": {
+                    "my-editor-wm-class": "documents",
+                    "my-app-wm-class": "learning",
+                },
                 "app_projects": {"com.example.app": "Example"},
                 "editor_classes": ["my-editor-wm-class"],
                 "terminal_classes": [],

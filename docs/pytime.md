@@ -358,7 +358,7 @@ Built-in categories:
 | `media` | Design, audio, video, streaming and social apps/sites (Figma, GIMP, Blender, VLC, Spotify, YouTube, ...). |
 | `system` | System utilities, file managers and password managers (Settings, Files, KeePassXC, ...). |
 | `browsing` | Browser tabs that didn't match a known site; the default for plain-string `sites` rules. |
-| `other` | Unknown apps and unmatched sites (Wikipedia, Reddit, shopping, ...). |
+| `other` | Unknown apps and sites assigned `other` (Wikipedia, Reddit, shopping, ...). |
 
 A known app's or site's own category wins over the kind default; Claude Code,
 OpenCode and Codex terminal sessions become `ai` unless you override that
