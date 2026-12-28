@@ -145,13 +145,15 @@ echo 'eval "$(pytime auto shell-init bash)"' >> ~/.bashrc
 ### Day to day
 
 ```shell
-pytime auto today                          # hours per project and per app, today
+pytime auto today                            # hours per project, category, and app, today
 pytime auto today --days 7
-pytime auto status                         # what's being tracked right now
-pytime auto report -g app -g project       # detailed, filterable, exportable
-pytime auto report --category editor -g ext
-pytime auto suggest                        # proposed manual entries for today
-pytime auto suggest --apply                # ...added to your manual pytime entries
+pytime auto status                           # what's being tracked right now (kind, category, ...)
+pytime auto report -g app -g project         # detailed, filterable, exportable
+pytime auto report -g kind -g category       # time by kind and rich category
+pytime auto report --kind editor -g ext      # editors only, grouped by extension
+pytime auto report --category ai -g project  # AI tools, grouped by project
+pytime auto suggest                          # proposed manual entries for today
+pytime auto suggest --apply                  # ...added to your manual pytime entries
 ```
 
 ### The service
@@ -202,7 +204,7 @@ watch` (say, run by hand while the service is running) refuses to start and
 names the pid holding `<database>.watch.lock`, instead of counting every
 minute twice.
 
-### Terminals and Claude Code
+### Terminals and AI coding tools
 
 For a focused terminal, `pytime auto` doesn't trust the title: it follows the
 window's process in `/proc` to each tab's shell, takes the tab you typed into
@@ -210,11 +212,18 @@ most recently, and reads what's running there and in which directory. That
 directory is resolved to its git repository root:
 
 ```
-claude running in ~/projects/samt/src   -> Terminal (Claude Code), project samt
+claude running in ~/projects/samt/src   -> Terminal (Claude Code), project samt, category ai
+opencode @ ~/projects/toolbox           -> Terminal (OpenCode), project toolbox, category ai
 nvim pytime.py in ~/projects/toolbox    -> Terminal, project toolbox, file pytime.py (py)
 a prompt in ~/projects/toolbox          -> Terminal, project toolbox, detail "shell"
 a prompt in ~                           -> Terminal, no project
 ```
+
+Claude Code, OpenCode and Codex are recognised from the foreground program or
+title (including OpenCode's `OC | ...` titles), labelled `<App> (Claude Code)`,
+`<App> (OpenCode)` or `<App> (Codex)`, and categorised `ai`. Other terminal
+sessions default to `development` unless their window class has an
+`app_categories` override.
 
 If the tab is attached to tmux, tmux is asked which pane is active and that
 pane is read the same way -- no tmux configuration needed, and `-L`/`-S`
@@ -234,10 +243,16 @@ echo 'eval "$(~/projects/toolbox/venv/bin/pytime auto shell-init bash)"' >> ~/.b
 ```
 
 Like the `/proc` reader, the hook only puts a command's first word in the
-title. It also sets `CLAUDE_CODE_DISABLE_TERMINAL_TITLE=1`, since Claude Code
-would otherwise replace the title with its conversation topic. In bash it
-uses bash-preexec if you have it, or a `DEBUG` trap otherwise (replacing any
-`DEBUG` trap you had).
+title. It also sets `CLAUDE_CODE_DISABLE_TERMINAL_TITLE=1` and
+`OPENCODE_DISABLE_TERMINAL_TITLE=1`, since Claude Code and OpenCode would
+otherwise replace the title with their conversation topic or session name
+(`OC | ...`). In bash it uses bash-preexec if you have it, or a `DEBUG` trap
+otherwise (replacing any `DEBUG` trap you had).
+
+Terminal wrapper anomalies -- process wrappers that hide the real foreground
+program, plus remote, multiplexer, container and Flatpak terminals where
+`/proc` can't see inside -- remain a follow-up; `pytime auto probe` shows
+which path was used for a window.
 
 `pytime auto probe` on a terminal shows both what `/proc` found and the raw
 title, so you can see which one was used.
@@ -245,23 +260,32 @@ title, so you can see which one was used.
 ### Reports, search and cleanup
 
 `report` and `delete` take the same filters: `--id`, `-p/--project`,
-`--no-project`, `--app`, `--category`, `--ext`, `-q/--search` (substring of
-the captured title/file/page), `--interval`, `-s/--start`, `-e/--end`.
+`--no-project`, `--app`, `--kind` (`editor`, `terminal`, `browser`, `app`),
+`--category` (any built-in or custom slug, case-insensitive), `--ext`,
+`-q/--search` (substring of the captured title/file/page), `--interval`,
+`-s/--start`, `-e/--end`.
 
 ```shell
-pytime auto report --no-project -g app     # what the rules didn't attribute
-pytime auto report -q youtube              # search captured titles
-pytime auto report --min-seconds 0         # every stored entry, unfolded
-pytime auto delete --app Chrome -q youtube # preview + confirm, then delete
+pytime auto report --no-project -g app       # what the rules didn't attribute
+pytime auto report --kind browser -g app     # browser entries by app
+pytime auto report --category ai -g project  # AI time by project
+pytime auto report -g kind -g category       # time by kind and rich category
+pytime auto report -q youtube                # search captured titles
+pytime auto report --min-seconds 0           # every stored entry, unfolded
+pytime auto delete --app Chrome -q youtube   # preview + confirm, then delete
+pytime auto delete --kind browser --yes      # preview + confirm, then delete browsers
 pytime auto delete --interval "1 hour" --yes
-pytime auto delete --all --yes             # every auto entry; manual entries are never touched
+pytime auto delete --all --yes               # every auto entry; manual entries are never touched
 ```
 
 `report` folds back-to-back entries shorter than `--min-seconds` (default 10)
 into the entry before them, so an alt-tab through three windows doesn't show
 as three rows; totals are unchanged and stored entries are never modified.
-Grouping by `project` alone puts everything unattributed in one blank row --
-add `-g app` to split it.
+`-g/--group-by` accepts `kind`, `category`, `app`, `project`, `ext`, `year`,
+`month` and `day` (repeat it or use comma lists; month/day require year and
+day requires month). Grouping by `project` alone puts everything unattributed
+in one blank row -- add `-g app` to split it. `today` prints separate tables
+for project, category and app (its `--json` payload includes `categories`).
 
 ### Suggested manual entries
 
@@ -283,31 +307,69 @@ common apps:
 
 - **Editors** (VS Code, any JetBrains IDE, Sublime, vim/nvim): the title's
   `file — project` (VS Code) or `project – file` (JetBrains) convention gives
-  a file (and its extension) and a project.
+  a file (and its extension) and a project. Dirty markers (`●`, `•`, ...)
+  before or after a filename are stripped, and bare app titles such as
+  `Visual Studio Code` leave project/detail/ext blank.
 - **Terminals**: the focused tab's program and directory from `/proc` (see
   above); otherwise a `~/path` or `shell-init` title, resolved to its git root.
 - **Browsers** (Chrome, Chromium, Firefox, Brave, Edge, Opera, Vivaldi):
   GitHub tabs are attributed to their repository (`… · owner/repo` →
-  `repo`), GitLab tabs to their project, Jira tabs (`[ABC-12] …`) to the
-  project key; other tabs are matched against a table of known sites
-  (ChatGPT, Claude, Notion, Figma, Slack, YouTube, Gmail, Google
-  Docs/Sheets/Calendar, Linear, Trello, ...).
+  `repo`), GitLab tabs to their project, Jira tabs (`[ABC-12] …` or a leading
+  `ABC-12 / …`, with or without the word "Jira") to the project key; other
+  tabs are matched against a table of known sites (ChatGPT, Claude, Notion,
+  Figma, Slack, YouTube, Gmail, Google Docs/Sheets/Calendar, Linear, Trello,
+  ...). Site words match whole words only; bare browser titles and `New Tab`
+  leave project/detail/ext blank.
 - **Desktop apps** whose titles say nothing useful (the Claude and ChatGPT
   apps, Slack, Discord, Telegram, Obsidian, Zoom, ...) take the app itself as
   the project -- the Claude app can't tell which of your projects a
   conversation was about.
-- Anything else is category `other`, with the raw title as `detail` and no
-  project rather than a guessed one.
+- Anything else is kind `app` and category `other`, with the raw title as
+  `detail` and no project rather than a guessed one.
 
 If a report shows a blank project or the wrong app, run `pytime auto probe`,
 focus that window within 3 seconds, and compare the raw `wm_class`/`title`
 with the classification.
 
+### Kinds and categories
+
+Every auto entry records two independent axes: **kind** says what sort of
+window produced it, and **category** says what the time was spent on. The
+kind comes from the window class and title parsing; the category comes from
+the matched catalog app or site, or from your rules. Categories are lowercase
+slugs (`^[a-z][a-z0-9_-]*$`) and can be extended with custom values in
+`rules.json` (for example `learning`).
+
+| Kind | Window / what it represents | Default category |
+| --- | --- | --- |
+| `editor` | Editors and IDEs; the title is parsed for a file and project. | `development` |
+| `terminal` | Terminal emulators; the focused tab's program and directory come from `/proc` (or the title). | `development` |
+| `browser` | Browser windows; the tab title is matched to a site, repository, or issue key. | `browsing` |
+| `app` | Desktop apps recorded under their own name; chat, AI, mail, and tools may set a project. | `other` |
+
+Built-in categories:
+
+| Category | What it covers |
+| --- | --- |
+| `development` | Code editors, terminals, developer tools, code hosting, Q&A/docs, package registries, cloud/CI, notebooks and data sites; GitHub, GitLab and Jira tabs. |
+| `ai` | AI assistants (Claude, ChatGPT, OpenCode, ...), AI sites and AI coding tools in a terminal (Claude Code, OpenCode, Codex). |
+| `documents` | Notes, office suites, PDF viewers, calendars, planners, learning sites; Typora and WordCraft. |
+| `communication` | Chat, meetings and mail apps/sites (Slack, Discord, Teams, Zoom, Thunderbird, Gmail, ...). |
+| `media` | Design, audio, video, streaming and social apps/sites (Figma, GIMP, Blender, VLC, Spotify, YouTube, ...). |
+| `system` | System utilities, file managers and password managers (Settings, Files, KeePassXC, ...). |
+| `browsing` | Browser tabs that didn't match a known site; the default for plain-string `sites` rules. |
+| `other` | Unknown apps and unmatched sites (Wikipedia, Reddit, shopping, ...). |
+
+A known app's or site's own category wins over the kind default; Claude Code,
+OpenCode and Codex terminal sessions become `ai` unless you override that
+window class in `app_categories`.
+
 ### The built-in catalog
 
 `pytime auto` ships with a catalog (`pytoolbox/core/activity_catalog.py`) of
 about 170 apps, each listed with every window class it's known to report
-(X11 class, Wayland app id, Flatpak id) and the suffix it adds to titles:
+(X11 class, Wayland app id, Flatpak id), the suffix it adds to titles, its
+kind and its rich category:
 
 - **Editors and IDEs:** VS Code (+ Insiders, OSS, VSCodium), Cursor,
   Windsurf, Zed, every JetBrains IDE and Android Studio, Sublime Text, Kate,
@@ -338,8 +400,9 @@ misfire on unrelated pages ("linear", "meet", "zoom", "medium") are left out
 on purpose.
 
 `pytime auto rules --dump` prints everything in effect -- the catalog merged
-with your `rules.json` -- in the same JSON shape `rules.json` uses, so you
-can search it (`| jq`) or copy a section to adapt.
+with your `rules.json` -- in the same JSON shape `rules.json` uses
+(including `app_categories` and object-form site rules), so you can search it
+(`| jq`) or copy a section to adapt.
 
 ### `~/.pytime/rules.json`
 
@@ -352,7 +415,14 @@ validates the file and prints this shape:
   "projects": {"SAMT": ["samt", "samt-backend"]},
   "ignore": {"apps": ["org.keepassxc.keepassxc"], "titles": ["bank"]},
   "redact": {"apps": ["thunderbird"], "titles": ["private"]},
-  "sites": {"my-site.com": "My Site"},
+  "sites": {
+    "my-site.com": "My Site",
+    "docs.example.com": {"project": "Docs", "category": "documents"}
+  },
+  "app_categories": {
+    "my-editor-wm-class": "documents",
+    "my-app-wm-class": "learning"
+  },
   "app_projects": {"com.example.app": "Example"},
   "editor_classes": ["my-editor-wm-class"],
   "terminal_classes": [],
@@ -365,12 +435,23 @@ validates the file and prints this shape:
   project `samt`, a terminal in `~/work/samt`, and GitHub repo
   `org/samt-backend` can all report as `SAMT`. Aliases match the detected
   project name, case-insensitively.
+- `app_categories` maps a window class to a rich category slug, overriding
+  the built-in category (and, for terminal classes, winning over the
+  automatic Claude Code/OpenCode/Codex `ai` category). Values must be
+  lowercase slugs matching `[a-z][a-z0-9_-]*`; custom slugs are allowed and
+  work with `--category` filtering and `-g category`.
+- `sites` maps a page-title substring to a project. A plain string is
+  shorthand for category `browsing`; the object form
+  `{"project": "...", "category": "..."}` sets a rich category. Existing
+  plain-string entries keep loading, and `rules --dump` round-trips both
+  forms.
 - `ignore` (by window class, or title regex) skips a window entirely: while
-  it's focused nothing is recorded. `redact` keeps the time and the app but
-  stores no project, title or file. Private and incognito browser windows
-  are redacted by default.
-- A malformed file is reported (by `watch`, `probe` and `rules`) instead of
-  silently ignored.
+  it's focused nothing is recorded. `redact` keeps the time, kind and app but
+  stores no project, title or file; its category comes from the app class's
+  default, never from the title. Private and incognito browser windows are
+  redacted by default.
+- A malformed file or invalid category slug is reported (by `watch`, `probe`
+  and `rules`) instead of silently ignored.
 
 ### Platform support
 
@@ -401,17 +482,27 @@ CREATE TABLE time_entries (
 );
 
 CREATE TABLE activity_entries (
-    id       INTEGER PRIMARY KEY AUTOINCREMENT,
-    category TEXT NOT NULL,   -- "editor" | "terminal" | "browser" | "other"
-    app      TEXT NOT NULL,
-    project  TEXT,
-    detail   TEXT,            -- filename (editor) or page/window title
-    ext      TEXT,            -- file extension, editor entries only
-    start_ts REAL NOT NULL,
-    end_ts   REAL,            -- NULL while running
-    last_seen_ts REAL         -- the watcher's last "still here" stamp
+    id           INTEGER PRIMARY KEY AUTOINCREMENT,
+    kind         TEXT NOT NULL,   -- "editor" | "terminal" | "browser" | "app"
+    category     TEXT NOT NULL,   -- rich slug: "development" | "ai" | "documents" | "communication"
+                                  -- | "media" | "system" | "browsing" | "other", or a custom slug
+    app          TEXT NOT NULL,
+    project      TEXT,
+    detail       TEXT,            -- filename (editor) or page/window title
+    ext          TEXT,            -- file extension, editor entries only
+    start_ts     REAL NOT NULL,
+    end_ts       REAL,            -- NULL while running
+    last_seen_ts REAL             -- the watcher's last "still here" stamp
 );
 ```
+
+Existing databases from before the two-axis taxonomy migrate automatically
+the next time `pytime` connects (any `pytime auto` command or `pytime auto
+watch`): `kind` is added and backfilled from the old `category` column
+(`editor`, `terminal` and `browser` keep their name; anything else becomes
+`app`), and `category` is recomputed as a rich slug from the stored app,
+project and detail. Row ids, timestamps, open entries and manual
+`time_entries` are left untouched, and the migration runs only once.
 
 Timestamps are stored as epoch seconds and rendered in the local timezone, so
 the database is unambiguous across timezone changes.

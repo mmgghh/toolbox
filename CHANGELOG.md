@@ -16,6 +16,31 @@ This project follows [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- **`pytime auto` entries now carry a two-axis taxonomy: a window `kind`
+  (`editor`, `terminal`, `browser`, `app`) and a rich `category`
+  (`development`, `ai`, `documents`, `communication`, `media`, `system`,
+  `browsing`, `other`, or a custom lowercase slug).** Editors and terminals
+  default to `development`, unmatched browsers to `browsing`, and desktop apps
+  to `other`; catalog apps and sites carry their own categories, and Claude
+  Code, OpenCode and Codex terminal sessions are detected as `ai`. Detection
+  fixes cover dirty title markers, bare app and `New Tab` titles (left blank
+  instead of producing bogus project/detail/ext values), Jira keys without the
+  word "Jira", and single-segment GitLab titles. `shell-init` also exports
+  `OPENCODE_DISABLE_TERMINAL_TITLE=1`; terminal wrapper anomalies remain
+  follow-up work.
+
+  `auto report`, `delete` and `today` now expose both axes: `--kind` filters
+  the four kinds, `--category` accepts built-in or custom slugs,
+  `-g kind -g category` groups by either axis, `today` adds a category table,
+  and JSON output plus `auto status`/`auto probe` include `kind` and
+  `category`. `~/.pytime/rules.json` gains `app_categories` and the site
+  object form `{"project": ..., "category": ...}` (existing plain-string
+  `sites` still load as `browsing`), with invalid category slugs reported as
+  rules errors. Existing databases migrate automatically on connection: `kind`
+  is backfilled from the legacy column and rich categories are recovered from
+  stored app/project data without changing ids, timestamps, open entries or
+  manual entries.
+
 - **`pystr normalize-fa`** converts Arabic letters and Arabic-Indic digits to
   their Persian forms in a string, stdin, or a file, leaving punctuation and
   other text untouched. Both categories are converted by default;
