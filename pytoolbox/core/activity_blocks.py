@@ -1,7 +1,7 @@
 """Reshape auto-tracked entries for reading: fold flicker, build timesheet blocks.
 
-Works on any record with ``category``, ``app``, ``project``, ``detail``,
-``ext``, ``start_dt``, ``end_dt`` (``None`` while running) and
+Works on any record with ``kind``, ``category``, ``app``, ``project``,
+``detail``, ``ext``, ``start_dt``, ``end_dt`` (``None`` while running) and
 ``duration_hours`` -- in practice ``pytime.ActivityRecord``. Nothing here
 touches the database; the raw entries always stay as recorded.
 """
@@ -22,7 +22,7 @@ def _end(record, now: datetime) -> datetime:
 
 
 def _key(record) -> tuple:
-    return (record.category, record.app, record.project, record.detail, record.ext)
+    return (record.kind, record.category, record.app, record.project, record.detail, record.ext)
 
 
 def _extend(record, other, now: datetime):

@@ -65,6 +65,42 @@ _AI_TITLE_PATTERNS = (
 )
 
 
+def legacy_activity_category(
+    kind: str, app: str, project: Optional[str], detail: Optional[str]
+) -> str:
+    """Best-effort rich category for an entry stored before the two-axis taxonomy.
+
+    Older databases stored only the window kind in the ``category`` column.
+    Recover a rich category from the built-in app and site tables, without
+    reading anything beyond the fields already stored on the row.
+    """
+    app_category = activity_catalog.category_for_stored_app(app)
+    if kind == "editor":
+        return app_category or "development"
+    if kind == "terminal":
+        app_text = (app or "").strip().lower()
+        detail_text = (detail or "").strip().lower()
+        for program, label in AI_TERMINAL_LABELS.items():
+            label_text = label.lower()
+            if app_text == label_text or f"({label_text})" in app_text:
+                return "ai"
+            if detail_text == program or detail_text.startswith(f"{program} "):
+                return "ai"
+            if detail_text == label_text or detail_text.startswith(f"{label_text} "):
+                return "ai"
+        return app_category or "development"
+    if kind == "browser":
+        if project:
+            lowered = project.strip().lower()
+            for name, category in activity_catalog.site_project_categories().items():
+                if name.lower() == lowered:
+                    return category
+        return app_category or "browsing"
+    if kind == "app":
+        return app_category or "other"
+    return "other"
+
+
 def _strip_dirty_markers(text: str) -> str:
     text = text.strip()
     while text:

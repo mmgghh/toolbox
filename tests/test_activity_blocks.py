@@ -18,15 +18,25 @@ class Rec:
     end_dt: Optional[datetime]
     duration_hours: float
     app: str = "App"
-    category: str = "editor"
+    kind: str = "editor"
+    category: str = "development"
     detail: str = ""
     ext: str = ""
 
 
-def rec(project, start_min, end_min, app="App", detail=""):
+def rec(project, start_min, end_min, app="App", detail="", kind="editor", category="development"):
     start = T0 + timedelta(minutes=start_min)
     end = T0 + timedelta(minutes=end_min)
-    return Rec(project, start, end, (end - start).total_seconds() / 3600, app=app, detail=detail)
+    return Rec(
+        project,
+        start,
+        end,
+        (end - start).total_seconds() / 3600,
+        app=app,
+        kind=kind,
+        category=category,
+        detail=detail,
+    )
 
 
 def test_fold_joins_short_switch_into_previous_and_rejoins_same_key():
@@ -35,6 +45,16 @@ def test_fold_joins_short_switch_into_previous_and_rejoins_same_key():
     assert len(folded) == 1
     assert folded[0].project == "a"
     assert round(folded[0].duration_hours * 60, 2) == 20
+
+
+def test_fold_never_merges_different_kind_or_category():
+    first = rec("a", 0, 10)
+    different_kind = rec("a", 10, 20, kind="terminal")
+    different_category = rec("a", 10, 20, category="ai")
+    same = rec("a", 10, 20)
+    assert len(fold_short_entries([first, different_kind], 10, T0)) == 2
+    assert len(fold_short_entries([first, different_category], 10, T0)) == 2
+    assert len(fold_short_entries([first, same], 10, T0)) == 1
 
 
 def test_fold_keeps_short_entry_after_a_gap():

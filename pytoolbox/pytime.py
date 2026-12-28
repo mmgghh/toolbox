@@ -36,6 +36,7 @@ from pytoolbox.core.activity_rules import (
     RulesError,
     classify_window,
     default_rules_path,
+    legacy_activity_category,
     load_rules,
     rules_to_json,
 )
@@ -98,6 +99,7 @@ class ActivityRecord:
     """Normalized auto-tracked activity entry data (see ``pytime auto``)."""
 
     entry_id: int
+    kind: str
     category: str
     app: str
     project: Optional[str]
@@ -153,6 +155,7 @@ def _init_schema(conn: sqlite3.Connection) -> None:
         """
         CREATE TABLE IF NOT EXISTS activity_entries (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
+            kind TEXT NOT NULL,
             category TEXT NOT NULL,
             app TEXT NOT NULL,
             project TEXT,
@@ -167,11 +170,34 @@ def _init_schema(conn: sqlite3.Connection) -> None:
     columns = {row[1] for row in conn.execute("PRAGMA table_info(activity_entries)")}
     if "last_seen_ts" not in columns:
         conn.execute("ALTER TABLE activity_entries ADD COLUMN last_seen_ts REAL")
+    if "kind" not in columns:
+        _migrate_activity_kind_category(conn)
     conn.execute("CREATE INDEX IF NOT EXISTS idx_activity_entries_start ON activity_entries(start_ts)")
     conn.execute("CREATE INDEX IF NOT EXISTS idx_activity_entries_end ON activity_entries(end_ts)")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_activity_entries_kind ON activity_entries(kind)")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_activity_entries_category ON activity_entries(category)")
     conn.execute("CREATE INDEX IF NOT EXISTS idx_activity_entries_project ON activity_entries(project)")
     conn.execute("CREATE INDEX IF NOT EXISTS idx_activity_entries_ext ON activity_entries(ext)")
     conn.commit()
+
+
+def _migrate_activity_kind_category(conn: sqlite3.Connection) -> None:
+    """Add ``kind`` and recompute rich ``category`` on a pre-taxonomy table.
+
+    Old rows stored ``editor``/``terminal``/``browser``/``other`` in
+    ``category``; ``other`` was the app kind. Existing ids, timestamps and
+    every other column stay untouched, and running this once is enough.
+    """
+    conn.execute("ALTER TABLE activity_entries ADD COLUMN kind TEXT NOT NULL DEFAULT ''")
+    rows = conn.execute("SELECT id, category, app, project, detail FROM activity_entries").fetchall()
+    for entry_id, legacy_category, app, project, detail in rows:
+        legacy = (legacy_category or "").strip().lower()
+        kind = legacy if legacy in ("editor", "terminal", "browser") else "app"
+        category = legacy_activity_category(kind, app, project, detail)
+        conn.execute(
+            "UPDATE activity_entries SET kind = ?, category = ? WHERE id = ?",
+            (kind, category, entry_id),
+        )
 
 
 def _regexp(pattern: str, value: Optional[str]) -> int:
@@ -283,7 +309,7 @@ def fetch_activity_records(
 ) -> list[ActivityRecord]:
     """Fetch auto-tracked activity entries from the database and normalize them."""
     close_stale_activity_entries(conn, time_module.time())
-    query = "SELECT id, category, app, project, detail, ext, start_ts, end_ts FROM activity_entries"
+    query = "SELECT id, kind, category, app, project, detail, ext, start_ts, end_ts FROM activity_entries"
     clause_list = list(clauses)
     if clause_list:
         query += " WHERE " + " AND ".join(clause_list)
@@ -299,6 +325,7 @@ def fetch_activity_records(
         records.append(
             ActivityRecord(
                 entry_id=row["id"],
+                kind=row["kind"],
                 category=row["category"],
                 app=row["app"],
                 project=row["project"],
@@ -1348,11 +1375,18 @@ def _end_entries(
 
 
 #: Current auto-tracking state: (open entry id, its bucket key), or None.
-ActivityState = Optional[tuple[int, tuple[str, str, str, str, str]]]
+ActivityState = Optional[tuple[int, tuple[str, str, str, str, str, str]]]
 
 
-def _activity_bucket_key(classified: Classified) -> tuple[str, str, str, str, str]:
-    return (classified.category, classified.app, classified.project, classified.detail, classified.ext)
+def _activity_bucket_key(classified: Classified) -> tuple[str, str, str, str, str, str]:
+    return (
+        classified.kind,
+        classified.category,
+        classified.app,
+        classified.project,
+        classified.detail,
+        classified.ext,
+    )
 
 
 def _close_activity_entry(conn: sqlite3.Connection, entry_id: int, end_ts: float) -> None:
@@ -1367,9 +1401,18 @@ def _close_activity_entry(conn: sqlite3.Connection, entry_id: int, end_ts: float
 
 def _open_activity_entry(conn: sqlite3.Connection, classified: Classified, start_ts: float) -> int:
     cursor = conn.execute(
-        "INSERT INTO activity_entries (category, app, project, detail, ext, start_ts, last_seen_ts) "
-        "VALUES (?, ?, ?, ?, ?, ?, ?)",
-        (classified.category, classified.app, classified.project, classified.detail, classified.ext, start_ts, start_ts),
+        "INSERT INTO activity_entries (kind, category, app, project, detail, ext, start_ts, last_seen_ts) "
+        "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+        (
+            classified.kind,
+            classified.category,
+            classified.app,
+            classified.project,
+            classified.detail,
+            classified.ext,
+            start_ts,
+            start_ts,
+        ),
     )
     conn.commit()
     return cursor.lastrowid
@@ -1617,7 +1660,7 @@ def watch(interval: float, idle_timeout: float, quiet: bool) -> None:
                     if new_key is None:
                         click.echo(f"(paused: {pause_reason})", err=True)
                     elif not quiet:
-                        category, app, project, detail, _ext = new_key
+                        _kind, category, app, project, detail, _ext = new_key
                         label = f"{app} [{category}] project={project or '-'}"
                         if detail:
                             label += f" | {detail[:80]}"

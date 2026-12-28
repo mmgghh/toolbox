@@ -75,8 +75,9 @@ def test_advance_activity_closes_on_idle():
     conn = sqlite3.connect(":memory:")
     conn.row_factory = sqlite3.Row
     conn.execute(
-        "CREATE TABLE activity_entries (id INTEGER PRIMARY KEY AUTOINCREMENT, category TEXT, app TEXT, "
-        "project TEXT, detail TEXT, ext TEXT, start_ts REAL, end_ts REAL, last_seen_ts REAL)"
+        "CREATE TABLE activity_entries (id INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT NOT NULL, "
+        "category TEXT NOT NULL, app TEXT, project TEXT, detail TEXT, ext TEXT, start_ts REAL, end_ts REAL, "
+        "last_seen_ts REAL)"
     )
     state = advance_activity(conn, None, _classified(), 1000.0)
     state = advance_activity(conn, state, None, 1050.0)
@@ -208,16 +209,19 @@ def test_auto_probe_prints_raw_and_classified(runner, db, monkeypatch):
 
 
 def _seed_today(db, spans):
-    """spans: (project, app, start_minutes_after_9am, end_minutes)."""
+    """spans: (project, app, start_minutes_after_9am, end_minutes[, kind[, category]])."""
     from datetime import datetime
 
     base = datetime.now().astimezone().replace(hour=9, minute=0, second=0, microsecond=0).timestamp()
     conn = connect(resolve_db_path(None))
-    for project, app, start, end in spans:
+    for span in spans:
+        project, app, start, end = span[:4]
+        kind = span[4] if len(span) > 4 else "editor"
+        category = span[5] if len(span) > 5 else "development"
         conn.execute(
-            "INSERT INTO activity_entries (category, app, project, detail, ext, start_ts, end_ts) "
-            "VALUES ('editor', ?, ?, '', '', ?, ?)",
-            (app, project, base + start * 60, base + end * 60),
+            "INSERT INTO activity_entries (kind, category, app, project, detail, ext, start_ts, end_ts) "
+            "VALUES (?, ?, ?, ?, '', '', ?, ?)",
+            (kind, category, app, project, base + start * 60, base + end * 60),
         )
     conn.commit()
     conn.close()
@@ -227,8 +231,8 @@ def test_auto_report_min_seconds_folds_quick_switches(runner, db):
     _seed(db)
     conn = connect(resolve_db_path(None))
     conn.execute(
-        "INSERT INTO activity_entries (category, app, project, detail, ext, start_ts, end_ts) "
-        "VALUES ('other', 'Files', '', 'x', '', ?, ?)",
+        "INSERT INTO activity_entries (kind, category, app, project, detail, ext, start_ts, end_ts) "
+        "VALUES ('app', 'other', 'Files', '', 'x', '', ?, ?)",
         (1_700_001_800.0, 1_700_001_803.0),
     )
     conn.commit()
@@ -427,6 +431,77 @@ def test_schema_migration_adds_last_seen_column(tmp_path):
     assert "last_seen_ts" in columns
     assert conn.execute("SELECT COUNT(*) FROM activity_entries").fetchone()[0] == 1
     conn.close()
+
+
+def test_schema_migration_adds_kind_and_rich_category(tmp_path):
+    import sqlite3
+
+    path = tmp_path / "legacy.db"
+    old = sqlite3.connect(str(path))
+    old.execute(
+        "CREATE TABLE time_entries (id INTEGER PRIMARY KEY AUTOINCREMENT, project TEXT, task TEXT NOT NULL, "
+        "start_ts REAL NOT NULL, end_ts REAL)"
+    )
+    old.execute(
+        "CREATE TABLE activity_entries (id INTEGER PRIMARY KEY AUTOINCREMENT, category TEXT NOT NULL, "
+        "app TEXT NOT NULL, project TEXT, detail TEXT, ext TEXT, start_ts REAL NOT NULL, end_ts REAL)"
+    )
+    old.execute(
+        "INSERT INTO time_entries (project, task, start_ts, end_ts) VALUES ('manual', 'keep me', 10.0, 20.0)"
+    )
+    legacy_rows = [
+        (1, "editor", "VS Code", "toolbox", "x.py", "py", 100.0, 160.0),
+        (2, "editor", "Typora", "", "x.md", "md", 160.0, 200.0),
+        (3, "terminal", "Terminal (Claude Code)", "samt", "claude", "", 200.0, 260.0),
+        (4, "browser", "Chrome", "ChatGPT", "ChatGPT", "", 260.0, 320.0),
+        (5, "browser", "Chrome", "", "", "", 320.0, 350.0),
+        (6, "other", "some-random-app", "", "whatever", "", 350.0, 410.0),
+    ]
+    old.executemany(
+        "INSERT INTO activity_entries "
+        "(id, category, app, project, detail, ext, start_ts, end_ts) "
+        "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+        legacy_rows,
+    )
+    old.commit()
+    old.close()
+
+    conn = connect(path)
+    columns = {row[1]: row for row in conn.execute("PRAGMA table_info(activity_entries)")}
+    assert {"kind", "category", "last_seen_ts"} <= set(columns)
+    assert columns["kind"][3] == 1 and columns["category"][3] == 1
+    indexes = {row[1] for row in conn.execute("PRAGMA index_list(activity_entries)")}
+    assert {"idx_activity_entries_kind", "idx_activity_entries_category"} <= indexes
+
+    rows = [
+        dict(row)
+        for row in conn.execute(
+            "SELECT id, kind, category, app, project, detail, ext, start_ts, end_ts, last_seen_ts "
+            "FROM activity_entries ORDER BY id"
+        )
+    ]
+    assert [(r["id"], r["kind"], r["category"]) for r in rows] == [
+        (1, "editor", "development"),
+        (2, "editor", "documents"),
+        (3, "terminal", "ai"),
+        (4, "browser", "ai"),
+        (5, "browser", "browsing"),
+        (6, "app", "other"),
+    ]
+    assert [
+        (r["id"], r["app"], r["project"], r["detail"], r["ext"], r["start_ts"], r["end_ts"]) for r in rows
+    ] == [(row[0], *row[2:]) for row in legacy_rows]
+    assert all(r["last_seen_ts"] is None for r in rows)
+
+    manual = [dict(row) for row in conn.execute("SELECT * FROM time_entries")]
+    assert manual == [{"id": 1, "project": "manual", "task": "keep me", "start_ts": 10.0, "end_ts": 20.0}]
+    conn.close()
+
+    again = connect(path)
+    assert [
+        dict(row) for row in again.execute("SELECT * FROM activity_entries ORDER BY id")
+    ] == rows
+    again.close()
 
 
 def test_auto_status_ignores_entry_from_dead_watcher(runner, db):

@@ -12,6 +12,7 @@ from pytoolbox.core.activity_rules import (
     AI_TERMINAL_LABELS,
     RulesError,
     classify_window,
+    legacy_activity_category,
     load_rules,
     rules_to_json,
 )
@@ -417,6 +418,17 @@ def test_terminal_directory_named_claude_is_not_claude_code():
 
 def test_terminal_in_home_has_no_project():
     assert classify_window(WindowInfo("mohammad@mg: ~", "org.gnome.Terminal")).project == ""
+
+
+def test_legacy_activity_category_reconstructs_rich_categories():
+    assert legacy_activity_category("editor", "VS Code", "toolbox", "x.py") == "development"
+    assert legacy_activity_category("editor", "Typora", "", "x.md") == "documents"
+    assert legacy_activity_category("terminal", "Terminal (Claude Code)", "samt", "claude") == "ai"
+    assert legacy_activity_category("terminal", "Terminal", "samt", "shell") == "development"
+    assert legacy_activity_category("browser", "Chrome", "ChatGPT", "ChatGPT") == "ai"
+    assert legacy_activity_category("browser", "Chrome", "", "") == "browsing"
+    assert legacy_activity_category("app", "OpenCode", "", "OpenCode") == "ai"
+    assert legacy_activity_category("app", "some-random-app", "", "whatever") == "other"
 
 
 def test_classify_strips_terminal_escapes_from_a_page_title():
