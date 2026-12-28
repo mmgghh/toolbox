@@ -490,7 +490,7 @@ def batch_find_replace(
       pyfm batch-find-replace -d ./docs -x md -x txt -f foo -r bar -v
       pyfm batch-find-replace -d ./cfg -x env -f '<DOMAIN_PORT>' -r 'example.com:443' -n
       pyfm batch-find-replace -d ./src -x py -f 'old_name' -r 'new_name' -R
-      pyfm batch-find-replace -d ./src -x py -f '(\w+)_(\w+)' -r '\\2_\\1' -n
+      pyfm batch-find-replace -d ./src -x py -f '(\\w+)_(\\w+)' -r '\\2_\\1' -n
     """
     pattern = compile_find_pattern(find)
     extensions = normalize_extensions(extension)
@@ -561,7 +561,7 @@ def batch_rename(
       pyfm batch-rename -d ./downloads -f ' ' -r '_' -v
       pyfm batch-rename -d ./archive -f '2024' -r '2025' --include-dirs -D 2
       pyfm batch-rename -d . -f '^IMG_' -r 'photo-' --dry-run
-      pyfm batch-rename -d . -f '(\d{4})-(\d{2})-(\d{2})' -r '\\3-\\2-\\1' -n
+      pyfm batch-rename -d . -f '(\\d{4})-(\\d{2})-(\\d{2})' -r '\\3-\\2-\\1' -n
     """
     pattern = compile_find_pattern(find)
     console.dry_run_notice(dry_run)

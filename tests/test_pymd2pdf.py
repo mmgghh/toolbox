@@ -17,6 +17,8 @@ from pytoolbox.pymd2pdf import pymd2pdf_cli
 
 has_fonts = paths.find_font("DejaVuSans.ttf") is not None
 needs_fonts = pytest.mark.skipif(not has_fonts, reason="DejaVu fonts are not installed")
+has_persian = fonts.find_persian_font()[0] is not None
+needs_persian = pytest.mark.skipif(not has_persian, reason="Persian fonts are not installed")
 needs_shaper = pytest.mark.skipif(
     not shaping.HAS_SHAPER, reason="arabic-reshaper / python-bidi are not installed"
 )
@@ -346,6 +348,7 @@ LONG_RTL_BLOCKQUOTE = """> پیشنهاد: در MVP، Fit Score یک عدد ۰ �
 
 
 @needs_fonts
+@needs_persian
 def test_long_rtl_blockquote_does_not_orphan_a_word_onto_an_extra_line(tmp_path):
     """A wrapped RTL blockquote line used to double-count multi_cell's
     internal c_margin padding (once for wrapping, once inside multi_cell
@@ -717,6 +720,7 @@ def test_cover_page_shows_only_the_title(tmp_path):
 
 
 @needs_fonts
+@needs_persian
 @needs_shaper
 def test_persian_cover_starts_with_first_title_word(tmp_path):
     pypdf = pytest.importorskip("pypdf")
@@ -733,6 +737,7 @@ def test_persian_cover_starts_with_first_title_word(tmp_path):
 
 
 @needs_fonts
+@needs_persian
 @needs_shaper
 def test_wrapped_persian_heading_starts_with_first_word(tmp_path):
     pypdf = pytest.importorskip("pypdf")
@@ -1002,6 +1007,7 @@ def test_lone_mark_code_box_has_a_width():
 
 
 @needs_fonts
+@needs_persian
 @needs_shaper
 def test_rtl_inline_code_is_drawn_in_boxes_in_heading_and_paragraph(tmp_path, monkeypatch):
     boxes = []

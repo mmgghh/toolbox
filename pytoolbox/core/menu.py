@@ -17,9 +17,24 @@ import click
 
 from pytoolbox.core import console
 
+try:
+    from click.core import UNSET as _CLICK_UNSET
+except ImportError:  # Click <8.4 has no UNSET sentinel -- "no default" is None/().
+    _CLICK_UNSET = None
+
 #: Words that end the menu or step back a level, recognised at every prompt.
 _QUIT_WORDS = {"q", "quit", "exit"}
 _BACK_WORDS = {"b", "back"}
+
+
+def _no_default(value) -> bool:
+    """Whether a Click default means "there is no default"."""
+    return value is None or value == () or (_CLICK_UNSET is not None and value is _CLICK_UNSET)
+
+
+def _flag_default(param: click.Option) -> bool:
+    """The boolean value a flag has when omitted, treating Click's UNSET as off."""
+    return False if _no_default(param.default) else bool(param.default)
 
 
 class _Quit(Exception):
@@ -135,7 +150,7 @@ def _ask_argument(param: click.Argument) -> list[str]:
                 continue
             values.append(raw)
 
-    default_str = None if param.default in (None, ()) else str(param.default)
+    default_str = None if _no_default(param.default) else str(param.default)
 
     if choices:
         value = _choose_one(label, list(choices), default=default_str)
@@ -150,7 +165,7 @@ def _ask_option(param: click.Option) -> list[str]:
     label = param.help.strip().splitlines()[0] if param.help else param.human_readable_name
 
     if param.is_flag:
-        default_on = bool(param.default)
+        default_on = _flag_default(param)
         if param.secondary_opts:
             answer = _ask_yes_no(f"{flag}? ({label})", default=default_on)
             if answer == default_on:
@@ -184,7 +199,7 @@ def _ask_option(param: click.Option) -> list[str]:
 
     choices = getattr(param.type, "choices", None)
     if choices:
-        default_str = None if param.default is None else str(param.default)
+        default_str = None if _no_default(param.default) else str(param.default)
         value = _choose_one(f"{flag} ({label})", list(choices), default=default_str)
         if value is None or value == default_str:
             return []
@@ -194,7 +209,7 @@ def _ask_option(param: click.Option) -> list[str]:
         raw = _read(f"{flag} ({label})", required=True, hide=bool(getattr(param, "hide_input", False)))
         return [flag, raw]
 
-    default_str = None if param.default is None else str(param.default)
+    default_str = None if _no_default(param.default) else str(param.default)
     raw = _read(f"{flag} ({label})", default=default_str, hide=bool(getattr(param, "hide_input", False)))
     if not raw or raw == default_str:
         return []

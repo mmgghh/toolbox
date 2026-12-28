@@ -233,6 +233,16 @@ Placement = tuple[str, list[float]]
 PAINTING = (b"S", b"s", b"f", b"F", b"f*", b"B", b"B*", b"b", b"b*")
 
 
+def _layout_mode_fonts(source: Any) -> dict:
+    """Map the page's font resource names to pypdf layout-mode fonts."""
+    method = getattr(source, "_layout_mode_fonts", None)
+    if method is not None:
+        return method()
+    from pypdf._page import _create_fonts, _get_font_resources, _get_page_resources
+
+    return _create_fonts(_get_font_resources(_get_page_resources(source)))
+
+
 def _content(source: Any) -> tuple[list[TextRun], list[Placement], list[RuleBox]]:
     """Walk the page's content stream, measuring every show-text operator.
 
@@ -362,7 +372,7 @@ def _content(source: Any) -> tuple[list[TextRun], list[Placement], list[RuleBox]
             else:
                 state.set_state_param(operator, operands)
 
-    fonts = source._layout_mode_fonts()
+    fonts = _layout_mode_fonts(source)
     stream = ContentStream(source["/Contents"].get_object(), source.pdf, "bytes")
     walk(iter(stream.operations), fonts, source.get("/Resources"), None, 0)
     return runs, placements, rules
@@ -407,6 +417,21 @@ def _digits(font: Any) -> dict[int, str]:
     return {ord("0") + step: chr(ord(zero) + step) for step in range(10)}
 
 
+def _code_string(shown: Any) -> str:
+    """The font character codes shown by pypdf's text state params.
+
+    pypdf 7.4 renamed ``_decoded_value`` to ``_raw_chars``; keep reading the
+    older name so existing pypdf releases still work.
+    """
+    value = getattr(shown, "value", None)
+    if isinstance(value, str):
+        return value
+    codes = getattr(shown, "_raw_chars", None)
+    if codes is None:
+        codes = getattr(shown, "_decoded_value", "")
+    return codes
+
+
 def _letters(shown: Any) -> tuple[str, str]:
     """The run's text, and the glyph behind each of its characters.
 
@@ -420,7 +445,7 @@ def _letters(shown: Any) -> tuple[str, str]:
     Only Arabic ligatures are turned. A Latin one is in a line that will not
     be reversed at all, so it is already right.
     """
-    codes = getattr(shown, "_decoded_value", "")
+    codes = _code_string(shown)
     mapping = getattr(shown.font, "character_map", None)
     if not codes or not mapping:
         return shown.text, ""
@@ -447,7 +472,7 @@ def _movement(shown: Any) -> list[float]:
     wrong place.
     """
     font = shown.font
-    word = shown._decoded_value if isinstance(shown.value, bytes) else shown.value
+    word = _code_string(shown)
     width = 0.0
     spaces = 0
     for char in word:
@@ -483,7 +508,7 @@ def _without_roomless(shown: Any, drawn: str, behind: str) -> tuple[str, str]:
 
     A text state that cannot be lined up with the letters is left as it is.
     """
-    decoded = shown._decoded_value if isinstance(shown.value, bytes) else shown.value
+    decoded = _code_string(shown)
     if not any(char.isspace() for char in drawn) or len(decoded) != len(drawn):
         return drawn, behind
 

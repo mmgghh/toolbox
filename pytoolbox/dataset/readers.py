@@ -156,7 +156,7 @@ def stream_csv_rows(
         except FileNotFoundError as exc:
             raise DataError(f"No such file: {path}") from exc
         try:
-            stream = open(path, "r", encoding=encoding, errors=errors, newline="")
+            stream = open(path, encoding=encoding, errors=errors, newline="")
         except OSError as exc:
             raise DataError(f"Cannot read {path}: {exc}") from exc
 
@@ -305,7 +305,7 @@ def edge_ndjson_lines(
         stream = None
     else:
         try:
-            stream = open(path, "r", encoding=encoding, errors=errors)
+            stream = open(path, encoding=encoding, errors=errors)
         except FileNotFoundError as exc:
             raise DataError(f"No such file: {path}") from exc
         except OSError as exc:

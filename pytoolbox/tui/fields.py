@@ -23,15 +23,24 @@ except ImportError:  # Click <8.4 has no UNSET sentinel -- "no default" is None/
     _CLICK_UNSET = None
 
 
+def _no_default(value) -> bool:
+    return value is None or value == () or (_CLICK_UNSET is not None and value is _CLICK_UNSET)
+
+
 def _default_str(value) -> Optional[str]:
     """Render a Click parameter's default as a string, or None if there isn't one.
 
     Click >=8.4 uses a ``Sentinel.UNSET`` object instead of ``None``/``()`` to mean
     "no default was given".
     """
-    if value is None or value == () or (_CLICK_UNSET is not None and value is _CLICK_UNSET):
+    if _no_default(value):
         return None
     return str(value)
+
+
+def _flag_default(param: click.Option) -> bool:
+    """The boolean value a flag has when omitted, treating Click's UNSET as off."""
+    return False if _no_default(param.default) else bool(param.default)
 
 
 @dataclass
@@ -127,7 +136,7 @@ def _build_option_field(param: click.Option) -> Optional[FieldSpec]:
         label = param.help.strip().splitlines()[0] if param.help else param.human_readable_name
 
     if param.is_flag:
-        default_on = bool(param.default)
+        default_on = _flag_default(param)
         if param.secondary_opts:
             return FlagField(label=label, on_opt=opt, off_opt=_preferred_opt(param.secondary_opts), default=default_on)
         if default_on:

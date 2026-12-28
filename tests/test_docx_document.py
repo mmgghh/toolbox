@@ -405,7 +405,7 @@ def test_a_size_set_by_the_paragraph_style_counts_as_the_runs_size(tmp_path):
     # Word records size in the style far more often than on the run, so a
     # reader that looks only at the run sees a body of 11pt text everywhere.
     big = '<w:style w:type="paragraph" w:styleId="Big"><w:rPr><w:sz w:val="44"/></w:rPr></w:style>'
-    titled = f'<w:p><w:pPr><w:pStyle w:val="Big"/></w:pPr><w:r><w:rPr><w:b/></w:rPr><w:t>Annual report</w:t></w:r></w:p>'
+    titled = '<w:p><w:pPr><w:pStyle w:val="Big"/></w:pPr><w:r><w:rPr><w:b/></w:rPr><w:t>Annual report</w:t></w:r></w:p>'
     blocks = blocks_of(tmp_path, titled + BODY, parts={"word/styles.xml": styles_part(big)})
 
     assert kinds(blocks)[0] == ("Heading", 1)
