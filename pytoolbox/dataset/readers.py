@@ -46,7 +46,9 @@ def detect_kind(path: Path) -> Optional[str]:
     return SUFFIXES.get(path.suffix.lower())
 
 
-def read_text(path: Path, encoding: str = "utf-8", errors: str = "replace") -> str:
+def read_text(
+    path: Path, encoding: str = "utf-8", errors: str = "replace", *, newline: Optional[str] = None
+) -> str:
     """Read a file, or standard input when ``path`` is ``-``."""
     if str(path) == "-":
         import sys
@@ -54,7 +56,8 @@ def read_text(path: Path, encoding: str = "utf-8", errors: str = "replace") -> s
         data = sys.stdin.buffer.read()
         return data.decode(encoding, errors)
     try:
-        return path.read_text(encoding=encoding, errors=errors)
+        with path.open(encoding=encoding, errors=errors, newline=newline) as stream:
+            return stream.read()
     except FileNotFoundError as exc:
         raise DataError(f"No such file: {path}") from exc
     except OSError as exc:

@@ -1274,6 +1274,20 @@ def test_edit_leaves_the_data_rows_of_a_csv_alone(runner, sales):
     assert sales.read_text(encoding="utf-8").splitlines(keepends=True)[1:] == before
 
 
+@pytest.mark.parametrize("in_place", [True, False])
+def test_edit_preserves_mixed_newlines_inside_csv_fields(runner, tmp_path, in_place):
+    source = tmp_path / "source.csv"
+    target = source if in_place else tmp_path / "renamed.csv"
+    rows = b'1,"A\nB"\r\n2,"C\r\nD"\r\n3,"E\rF"'
+    source.write_bytes(b"id,note\r\n" + rows)
+    options = [] if in_place else ["-o", target]
+    result = run(runner, "edit", source, "--rename", "id=key", *options, "-y")
+    assert result.exit_code == 0, result.output
+    assert target.read_bytes() == b"key,note\r\n" + rows
+    if not in_place:
+        assert source.read_bytes() == b"id,note\r\n" + rows
+
+
 def test_edit_renames_a_json_key_inside_an_envelope(runner, api):
     result = run(runner, "edit", api, "--root", "data.users", "--rename", "First Name=full_name", "-y")
     assert result.exit_code == 0

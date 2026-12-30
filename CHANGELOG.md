@@ -171,6 +171,8 @@ This project follows [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- `pydata edit` preserves mixed line endings inside quoted CSV fields when renaming a column.
+
 - **`pypdf2md` read a merged cell as several.** The cells of a table were
   taken from columns shared by every row, but a merged cell is only a row where
   a rule between two columns was not drawn. Each row's cells are now read from

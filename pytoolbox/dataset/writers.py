@@ -140,14 +140,17 @@ def apply(
         if kind == "excel":
             rewrite_excel(path, temporary, plan, sheet)
         else:
-            text = readers.read_text(path, encoding=encoding, errors=errors)
+            # A quoted CSV field can contain line breaks different from the record terminator.
+            newline = "" if kind == "csv" else None
+            text = readers.read_text(path, encoding=encoding, errors=errors, newline=newline)
             if kind == "csv":
                 rewritten = rewrite_csv(text, plan, delimiter)
             elif kind == "json":
                 rewritten = rewrite_json(text, plan, root)
             else:  # pragma: no cover - guarded by the reader's own check
                 raise DataError(f"Cannot edit {kind!r} files.")
-            temporary.write_text(rewritten, encoding=encoding, errors=errors)
+            with temporary.open("w", encoding=encoding, errors=errors, newline=newline) as stream:
+                stream.write(rewritten)
         os.replace(temporary, target)
     except BaseException:
         temporary.unlink(missing_ok=True)
