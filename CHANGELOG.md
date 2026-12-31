@@ -201,6 +201,9 @@ This project follows [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- `pystr search` now matches both the query and the selected tags when
+  reading from `--text` or `--stdin`. Previously only the tags were used.
+
 - **`pypdf2md` read a merged cell as several.** The cells of a table were
   taken from columns shared by every row, but a merged cell is only a row where
   a rule between two columns was not drawn. Each row's cells are now read from

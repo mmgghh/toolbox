@@ -116,6 +116,20 @@ def test_search_text_only_matches(runner):
     assert result.output.strip() == "a@b.com"
 
 
+@pytest.mark.parametrize(
+    ("source", "stdin"),
+    [
+        (["--text", "ping a@b.com ok"], None),
+        (["--stdin"], "ping a@b.com ok\n"),
+    ],
+)
+def test_search_inline_query_and_tag(runner, source, stdin):
+    args = ["search", "ping", "--tag", "email", "--only-matches", *source]
+    result = runner.invoke(str_cli, args, input=stdin)
+    assert result.exit_code == 0, result.output
+    assert result.stdout.splitlines() == ["ping", "a@b.com"]
+
+
 def test_search_requires_a_query(runner, tree):
     result = runner.invoke(str_cli, ["search", str(tree)])
     assert result.exit_code != 0

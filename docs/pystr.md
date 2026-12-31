@@ -32,6 +32,7 @@ pystr search . 'def\s+main' --regex -e py -v
 pystr search . --tag email --tag ip --only-matches
 pystr search ./logs "timeout" --file-name '.*\.log$' --count
 pystr search "token" --text "token=abcd"
+pystr search "ping" --tag email --only-matches --text "ping a@b.com ok"
 echo "hello world" | pystr search "world" --stdin
 pystr search ./src "TODO" --json
 ```
@@ -43,6 +44,9 @@ repeatable and combines with a query:
 
 `url`/`link`, `email`, `ip`/`ipv4`/`ipv6`, `phone`/`mobile`, `zip`, `postal`,
 `date`, `time`, `uuid`, `mac`.
+
+With `--text` or `--stdin`, omit the path and give the query directly.
+The example above with `--tag email` prints `ping` and `a@b.com` on separate lines.
 
 Filtering options: `-e/--extension`, `--file-name REGEX`, `-d/--depth`
 (0 = only the root directory), `--exclude`/`--exclude-dir` globs, `--hidden`,
