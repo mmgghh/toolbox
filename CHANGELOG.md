@@ -13,6 +13,8 @@ This project follows [Semantic Versioning](https://semver.org/).
 - Optional-dependency hints point to extras in the Toolbox source checkout,
   not the unrelated PyPI package named `pytoolbox`.
 - Preserve the generated help option's name in the catalog on Click 8.5.
+- Fix `pytime auto shell-init bash` title hooks naming another `PROMPT_COMMAND`
+  entry (such as a project tool's prompt hook) instead of the command being run.
 
 ### Added
 

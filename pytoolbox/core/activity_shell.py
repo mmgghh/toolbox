@@ -30,7 +30,7 @@ __pytime_dir() {{
 __pytime_precmd() {{
   __pytime_cwd=$(__pytime_dir)
   __pytime_last=$__pytime_cwd
-  __pytime_armed=1
+  unset __pytime_armed
   printf '\033]0;%s\007' "$__pytime_cwd"
 }}
 __pytime_preexec() {{
@@ -70,9 +70,15 @@ if declare -p preexec_functions >/dev/null 2>&1; then
 else
   # Note: this replaces any DEBUG trap you already had. It acts on the first
   # command of each line only, like zsh's preexec.
+  # Mark the start of interactive input with PS0, after PROMPT_COMMAND
+  # functions have run, so the DEBUG trap only titles the user's command
+  # rather than those prompt hooks.
+  if [[ ${PS0-} != *'__pytime_armed'* ]]; then
+    PS0="${PS0-}\${__pytime_armed:=}"
+  fi
   __pytime_debug() {
-    [[ -n $COMP_LINE || -z ${__pytime_armed-} || $BASH_COMMAND == __pytime_* ]] && return
-    __pytime_armed=
+    [[ -n $COMP_LINE || ! -v __pytime_armed || $BASH_COMMAND == __pytime_* ]] && return
+    unset __pytime_armed
     __pytime_preexec "$BASH_COMMAND"
   }
   trap '__pytime_debug' DEBUG

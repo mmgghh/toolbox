@@ -369,6 +369,30 @@ def test_bash_hook_joins_prompt_command_once(tmp_path, setup, expected):
     assert result.stdout.rstrip("\n").endswith(expected)
 
 
+@pytest.mark.skipif(shutil.which("bash") is None, reason="needs bash")
+def test_bash_debug_hook_ignores_prompt_commands(tmp_path):
+    from pytoolbox.core.activity_shell import snippet
+
+    hook = tmp_path / "hook.sh"
+    hook.write_text(snippet("bash"))
+    rc = tmp_path / "rc"
+    rc.write_text(
+        f"source {hook}\n"
+        "_projects.sync.make.functions() { :; }\n"
+        "PROMPT_COMMAND=\"${PROMPT_COMMAND:+$PROMPT_COMMAND; }_projects.sync.make.functions\"\n"
+    )
+    result = subprocess.run(
+        ["bash", "--noprofile", "--rcfile", str(rc), "-i"],
+        input="echo hello\nexit\n",
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr
+    assert "_projects.sync.make.functions" not in result.stdout
+    assert "echo @" in result.stdout
+
+
 @pytest.mark.parametrize(
     ("command", "title"),
     [
