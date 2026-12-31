@@ -137,6 +137,10 @@ def _xdotool_window(binary: str = "xdotool") -> Optional[WindowInfo]:
     win_id = win_id.strip()
     title = (_run([binary, "getwindowname", win_id]) or "").strip()
     wm_class = (_run([binary, "getwindowclassname", win_id]) or "").strip()
+    if not wm_class and binary == "xdotool":
+        # xdotool 3.20160805 (still shipped by several distros) has no
+        # getwindowclassname; WM_CLASS from xprop gives the same class name.
+        wm_class = _xprop_wm_class(win_id)
     if not title and not wm_class:
         return None
     return WindowInfo(title=title, wm_class=wm_class, pid=_as_pid(_run([binary, "getwindowpid", win_id])))
@@ -181,6 +185,18 @@ _XPROP_ACTIVE_RE = re.compile(r"window id # (0x[0-9a-fA-F]+)")
 _XPROP_STRING_RE = re.compile(r'=\s*"(.*)"\s*$')
 _XPROP_CLASS_RE = re.compile(r'=\s*"[^"]*",\s*"([^"]*)"\s*$')
 _XPROP_PID_RE = re.compile(r"=\s*(\d+)\s*$")
+
+
+def _xprop_wm_class(win_id: str) -> str:
+    info = _run(["xprop", "-id", win_id, "WM_CLASS"])
+    if not info:
+        return ""
+    for line in info.splitlines():
+        if line.startswith("WM_CLASS"):
+            class_match = _XPROP_CLASS_RE.search(line)
+            if class_match:
+                return class_match.group(1)
+    return ""
 
 
 def _xprop_window() -> Optional[WindowInfo]:

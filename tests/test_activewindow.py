@@ -62,6 +62,18 @@ def test_xdotool_window_parses_title_and_class(monkeypatch):
     assert info.wm_class == "code"
 
 
+def test_xdotool_window_falls_back_to_xprop_class(monkeypatch):
+    mapping = {
+        ("xdotool", "getactivewindow"): ("123456\n", 0),
+        ("xdotool", "getwindowname"): ("pytime.py — toolbox\n", 0),
+        ("xprop", "-id"): ('WM_CLASS(STRING) = "code", "Code"\n', 0),
+    }
+    monkeypatch.setattr(subprocess, "run", _fake_run(mapping))
+    info = aw._xdotool_window()
+    assert info.title == "pytime.py — toolbox"
+    assert info.wm_class == "Code"
+
+
 def test_xdotool_window_returns_none_without_active_window(monkeypatch):
     monkeypatch.setattr(subprocess, "run", _fake_run({("xdotool", "getactivewindow"): ("", 1)}))
     assert aw._xdotool_window() is None

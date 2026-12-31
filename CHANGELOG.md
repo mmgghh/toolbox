@@ -7,6 +7,9 @@ This project follows [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- `pytime auto watch` on X11 now reads `WM_CLASS` via `xprop` when the
+  installed `xdotool` lacks `getwindowclassname` (for example 3.20160805),
+  instead of recording every window as `Unknown` with no project.
 - Word-to-Markdown conversion now refuses to replace existing Markdown or
   image assets unless `--overwrite` is explicit. Check batch destinations
   before writing.
