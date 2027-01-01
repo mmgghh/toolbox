@@ -71,12 +71,18 @@ def render_csv(rows: Sequence[dict], headers: Sequence[str]) -> str:
     """Render rows as CSV text."""
     import io
 
-    buffer = io.StringIO()
-    writer = csv.writer(buffer, lineterminator="\n")
-    writer.writerow(headers)
+    def row_text(values: Sequence[object]) -> str:
+        buffer = io.StringIO()
+        # Default lineterminator (\r\n) makes csv.writer quote fields
+        # containing either newline character on older Python versions too;
+        # splice rows with \n so Windows text output does not double them.
+        csv.writer(buffer).writerow(values)
+        return buffer.getvalue()[:-2]
+
+    lines = [row_text(headers)]
     for row in rows:
-        writer.writerow([_cell(_spreadsheet_cell(row.get(header))) for header in headers])
-    return buffer.getvalue()
+        lines.append(row_text([_cell(_spreadsheet_cell(row.get(header))) for header in headers]))
+    return "\n".join(lines) + "\n"
 
 
 def render_json(rows: Sequence[dict], headers: Sequence[str]) -> str:

@@ -391,11 +391,14 @@ def _concise_text(rows: list[dict], headers: list[str]) -> str:
     if len(value_headers) == 1:
         header = value_headers[0]
         return "\n".join(_cell(row.get(header)) for row in rows)
-    buffer = io.StringIO()
-    writer = csv.writer(buffer, lineterminator="\n")
+    lines = []
     for row in rows:
-        writer.writerow([_cell(row.get(header)) for header in value_headers])
-    return buffer.getvalue().rstrip("\r\n")
+        buffer = io.StringIO()
+        # Default lineterminator makes csv.writer quote embedded CR/LF on
+        # every Python version; join the rows with plain \n below.
+        csv.writer(buffer).writerow([_cell(row.get(header)) for header in value_headers])
+        lines.append(buffer.getvalue()[:-2])
+    return "\n".join(lines)
 
 
 def _cell(value: object) -> str:
