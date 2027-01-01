@@ -585,7 +585,7 @@ def str_cli():
 @click.option("--label", default=None, help="Label for input text results (default: input/stdin).")
 @json_option
 def search(
-    path_or_query: str,
+    path_or_query: Optional[str],
     query: Optional[str],
     verbose: int,
     depth: Optional[int],
@@ -627,9 +627,7 @@ def search(
     if input_text is not None or from_stdin:
         if input_text is not None and from_stdin:
             raise click.ClickException("Use either --text or --stdin, not both.")
-        effective_query = query
-        if effective_query is None and not tags:
-            effective_query = path_or_query
+        effective_query = query if query is not None else path_or_query
         if effective_query is None and not tags:
             raise click.ClickException("QUERY or --tag is required when using --text/--stdin.")
         pattern = _build_search_pattern(effective_query, tags, regex, ignore_case, whole_word)

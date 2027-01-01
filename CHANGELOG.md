@@ -210,6 +210,9 @@ This project follows [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- `pystr search` now matches both the query and the selected tags when
+  reading from `--text` or `--stdin`. Previously only the tags were used.
+
 - `pydata edit` preserves mixed line endings inside quoted CSV fields when renaming a column.
 
 - **`pypdf2md` read a merged cell as several.** The cells of a table were
