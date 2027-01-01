@@ -252,9 +252,14 @@ def fake_rsync(monkeypatch):
 
     class FakeResult:
         returncode = 0
+        stdout = ""
+        stderr = ""
 
-    def fake_run(cmd, check=False):
-        captured["cmd"] = cmd
+    def fake_run(cmd, check=False, **kwargs):
+        # Sync may ask ssh -G about a config alias before building rsync's
+        # command; that probe is not the command under test.
+        if cmd[0] != "ssh" or "-G" not in cmd:
+            captured["cmd"] = cmd
         return FakeResult()
 
     monkeypatch.setattr(pyssh.shutil, "which", lambda name: f"/usr/bin/{name}")
@@ -274,6 +279,88 @@ def fake_rsync(monkeypatch):
 )
 def test_split_rsync_target(spec, target, password):
     assert pyssh.split_rsync_target(spec) == (target, password)
+
+
+@pytest.mark.parametrize(
+    ("spec", "target", "password", "host", "port", "path"),
+    [
+        ("./my dir", "./my dir", None, None, None, "./my dir"),
+        ("me@host:/srv", "me@host:/srv", None, "host", None, "/srv"),
+        ("me@host:2222:/srv", "me@host:/srv", None, "host", 2222, "/srv"),
+        ("host:2222:/srv", "host:/srv", None, "host", 2222, "/srv"),
+        ("prod:/srv/site", "prod:/srv/site", None, "prod", None, "/srv/site"),
+        (
+            "me:secret@host:2222:/srv",
+            "me@host:/srv",
+            "secret",
+            "host",
+            2222,
+            "/srv",
+        ),
+    ],
+)
+def test_parse_rsync_target(spec, target, password, host, port, path):
+    parsed = pyssh.parse_rsync_target(spec)
+    assert (parsed.target, parsed.password, parsed.host, parsed.port, parsed.path) == (
+        target,
+        password,
+        host,
+        port,
+        path,
+    )
+
+
+def test_parse_rsync_target_rejects_an_out_of_range_port():
+    with pytest.raises(click.ClickException):
+        pyssh.parse_rsync_target("host:70000:/srv")
+
+
+def test_parse_rsync_target_rejects_an_empty_remote_path():
+    with pytest.raises(click.ClickException) as excinfo:
+        pyssh.parse_rsync_target("prod:")
+    assert "path" in str(excinfo.value).lower()
+
+
+def test_rsync_daemon_urls_are_not_ssh_targets():
+    parsed = pyssh.parse_rsync_target("rsync://example.com/module")
+    assert parsed.host is None
+    assert parsed.is_remote is False
+
+
+def test_ssh_command_omits_the_port_unless_one_is_known():
+    assert "-p" not in pyssh._rsync_ssh_command(None, None, (), None)
+    command = pyssh._rsync_ssh_command(2222, None, (), None)
+    assert "-p 2222" in command
+
+
+def test_sync_config_host_does_not_force_port_22(runner, fake_rsync):
+    result = runner.invoke(
+        ssh_management, ["sync", "-s", "./site", "-d", "prod:/srv/site"]
+    )
+    assert result.exit_code == 0, result.output
+    ssh_command = fake_rsync["cmd"][fake_rsync["cmd"].index("-e") + 1]
+    assert "-p" not in ssh_command
+    assert fake_rsync["cmd"][-1] == "prod:/srv/site"
+
+
+def test_sync_accepts_an_explicit_port_in_the_target(runner, fake_rsync):
+    result = runner.invoke(
+        ssh_management, ["sync", "-s", "./site", "-d", "prod:2222:/srv/site"]
+    )
+    assert result.exit_code == 0, result.output
+    ssh_command = fake_rsync["cmd"][fake_rsync["cmd"].index("-e") + 1]
+    assert "-p 2222" in ssh_command
+    assert fake_rsync["cmd"][-1] == "prod:/srv/site"
+
+
+def test_sync_rejects_conflicting_port_options(runner, fake_rsync):
+    result = runner.invoke(
+        ssh_management,
+        ["sync", "-s", "./site", "-d", "prod:2222:/srv", "-p", "22"],
+    )
+    assert result.exit_code != 0
+    assert "port" in result.stderr.lower()
+    assert "cmd" not in fake_rsync
 
 
 def test_sync_match_builds_include_rules(runner, fake_rsync):
@@ -448,6 +535,419 @@ def test_sync_rejects_sources_pointing_at_different_hosts(runner, fake_rsync):
     assert "cmd" not in fake_rsync
 
 
+# ── two-way planning and execution ─────────────────────────────────
+
+def plan_line(code: str, path: str) -> str:
+    return f"pyssh|{code}|{path}"
+
+
+def test_build_two_way_plan_classifies_newer_missing_conflicts_and_dirs():
+    push = "\n".join(
+        [
+            plan_line(">f.s.......", "src-newer.txt"),
+            plan_line(">f+++++++++", "src-only.txt"),
+            plan_line(">f..t......", "conflict.txt"),
+            plan_line("cd+++++++++", "dir/"),
+        ]
+    )
+    pull = "\n".join(
+        [
+            plan_line(">f.s.......", "dst-newer.txt"),
+            plan_line(">f+++++++++", "dst-only.txt"),
+            plan_line(">f..t......", "conflict.txt"),
+        ]
+    )
+    plan = pyssh._build_two_way_plan(push, pull)
+    assert plan.push_updates == ("src-newer.txt",)
+    assert plan.pull_updates == ("dst-newer.txt",)
+    assert plan.source_only == ("src-only.txt",)
+    assert plan.destination_only == ("dst-only.txt",)
+    assert plan.conflicts == ("conflict.txt",)
+
+
+def test_resolve_two_way_plan_copy_and_delete_policies():
+    plan = pyssh.TwoWayPlan(
+        push_updates=("src-newer.txt",),
+        pull_updates=("dst-newer.txt",),
+        source_only=("src-only.txt",),
+        destination_only=("dst-only.txt",),
+        conflicts=("conflict.txt",),
+    )
+    copied = pyssh._resolve_two_way_plan(plan, "copy", None)
+    assert copied.push == ("src-newer.txt", "src-only.txt")
+    assert copied.pull == ("dst-newer.txt", "dst-only.txt")
+    assert copied.delete_source == ()
+    assert copied.delete_destination == ()
+    assert copied.conflicts == ("conflict.txt",)
+
+    deleted = pyssh._resolve_two_way_plan(plan, "delete", None)
+    assert deleted.push == ("src-newer.txt",)
+    assert deleted.pull == ("dst-newer.txt",)
+    assert deleted.delete_source == ("src-only.txt",)
+    assert deleted.delete_destination == ("dst-only.txt",)
+
+    skipped = pyssh._resolve_two_way_plan(plan, "skip", None)
+    assert skipped.push == ("src-newer.txt",)
+    assert skipped.pull == ("dst-newer.txt",)
+    assert skipped.skipped == (("source", "src-only.txt"), ("destination", "dst-only.txt"))
+
+
+def test_resolve_two_way_plan_ask_prompts_without_resolving_for_dry_run():
+    plan = pyssh.TwoWayPlan(
+        source_only=("src-only.txt",),
+        destination_only=("dst-only.txt",),
+    )
+    pending = pyssh._resolve_two_way_plan(plan, "ask", None)
+    assert pending.pending == (
+        ("source", "src-only.txt"),
+        ("destination", "dst-only.txt"),
+    )
+
+    asked = []
+
+    def ask(side, path):
+        asked.append((side, path))
+        return "copy" if side == "source" else "delete"
+
+    resolved = pyssh._resolve_two_way_plan(plan, "ask", ask)
+    assert asked == [("source", "src-only.txt"), ("destination", "dst-only.txt")]
+    assert resolved.push == ("src-only.txt",)
+    assert resolved.delete_destination == ("dst-only.txt",)
+
+
+@pytest.fixture
+def two_way_rsync(monkeypatch, tmp_path):
+    """Fake rsync for two-way planning and action runs."""
+    src = tmp_path / "src"
+    dst = tmp_path / "dst"
+    src.mkdir()
+    dst.mkdir()
+    state = {
+        "runs": [],
+        "push_output": "",
+        "pull_output": "",
+        "src": src,
+        "dst": dst,
+        "plan_calls": 0,
+    }
+
+    class FakeResult:
+        returncode = 0
+        stdout = b""
+        stderr = b""
+
+    def fake_run(cmd, check=False, **kwargs):
+        record = {"cmd": list(cmd), "paths": None, "capture": bool(kwargs.get("capture_output"))}
+        for arg in cmd:
+            if arg.startswith("--files-from="):
+                list_path = pyssh.Path(arg.split("=", 1)[1])
+                if list_path.exists():
+                    parts = [part for part in list_path.read_bytes().split(b"\0") if part]
+                    record["paths"] = [
+                        part.lstrip(b"/").decode("utf-8", "surrogateescape") for part in parts
+                    ]
+        result = FakeResult()
+        if "--dry-run" in cmd:
+            result.stdout = (
+                state["push_output"] if state["plan_calls"] == 0 else state["pull_output"]
+            ).encode("utf-8", "surrogateescape")
+            state["plan_calls"] += 1
+        state["runs"].append(record)
+        return result
+
+    monkeypatch.setattr(pyssh.shutil, "which", lambda name: f"/usr/bin/{name}")
+    monkeypatch.setattr(pyssh.subprocess, "run", fake_run)
+    return state
+
+
+def test_two_way_dry_run_shows_plan_without_prompting_or_changing(runner, two_way_rsync):
+    two_way_rsync["push_output"] = "\n".join(
+        [
+            plan_line(">f.s.......", "src-newer.txt"),
+            plan_line(">f+++++++++", "src-only.txt"),
+            plan_line(">f..t......", "conflict.txt"),
+        ]
+    )
+    two_way_rsync["pull_output"] = "\n".join(
+        [
+            plan_line(">f+++++++++", "dst-only.txt"),
+            plan_line(">f..t......", "conflict.txt"),
+        ]
+    )
+    src, dst = two_way_rsync["src"], two_way_rsync["dst"]
+    result = runner.invoke(
+        ssh_management,
+        ["sync", "-s", str(src), "-d", str(dst), "--two-way", "--dry-run"],
+    )
+    assert result.exit_code == 0, result.output
+    assert len(two_way_rsync["runs"]) == 2
+    assert all(run["cmd"].count("--dry-run") == 1 for run in two_way_rsync["runs"])
+    assert "src-newer.txt" in result.output
+    assert "src-only.txt" in result.output
+    assert "dst-only.txt" in result.output
+    assert "conflict.txt" in result.output
+    assert "Would copy" in result.output
+    assert "ask" in result.output.lower()
+
+
+def test_two_way_missing_copy_transfers_both_ways(runner, two_way_rsync, monkeypatch):
+    two_way_rsync["push_output"] = plan_line(">f+++++++++", "src-only.txt")
+    two_way_rsync["pull_output"] = "\n".join(
+        [plan_line(">f.s.......", "dst-newer.txt"), plan_line(">f+++++++++", "dst-only.txt")]
+    )
+    src, dst = two_way_rsync["src"], two_way_rsync["dst"]
+    result = runner.invoke(
+        ssh_management,
+        ["sync", "-s", str(src), "-d", str(dst), "--two-way", "--missing", "copy", "-y"],
+    )
+    assert result.exit_code == 0, result.output
+    runs = two_way_rsync["runs"]
+    transfers = [run for run in runs if "--files-from=" in " ".join(run["cmd"])]
+    assert len(transfers) == 2
+    assert any(
+        run["paths"] == ["src-only.txt"] and run["cmd"][-1] == f"{dst}/" for run in transfers
+    )
+    assert any(
+        run["paths"] == ["dst-newer.txt", "dst-only.txt"] and run["cmd"][-1] == f"{src}/"
+        for run in transfers
+    )
+    assert not any("--delete-missing-args" in run["cmd"] for run in runs)
+
+
+def test_two_way_missing_delete_needs_confirmation_and_deletes_selected_files(
+    runner, two_way_rsync
+):
+    two_way_rsync["push_output"] = plan_line(">f+++++++++", "src-only.txt")
+    two_way_rsync["pull_output"] = plan_line(">f+++++++++", "dst-only.txt")
+    src, dst = two_way_rsync["src"], two_way_rsync["dst"]
+    args = ["sync", "-s", str(src), "-d", str(dst), "--two-way", "--missing", "delete"]
+
+    aborted = runner.invoke(ssh_management, args)
+    assert aborted.exit_code != 0
+    assert not any("--delete-missing-args" in run["cmd"] for run in two_way_rsync["runs"])
+
+    two_way_rsync["runs"].clear()
+    two_way_rsync["plan_calls"] = 0
+    result = runner.invoke(ssh_management, [*args, "-y"])
+    assert result.exit_code == 0, result.output
+    deletes = [run for run in two_way_rsync["runs"] if "--delete-missing-args" in run["cmd"]]
+    assert len(deletes) == 2
+    assert any(run["paths"] == ["src-only.txt"] and run["cmd"][-1] == f"{src}/" for run in deletes)
+    assert any(run["paths"] == ["dst-only.txt"] and run["cmd"][-1] == f"{dst}/" for run in deletes)
+
+
+def test_two_way_ask_uses_the_user_choice_for_each_missing_file(
+    runner, two_way_rsync, monkeypatch
+):
+    two_way_rsync["push_output"] = plan_line(">f+++++++++", "src-only.txt")
+    two_way_rsync["pull_output"] = plan_line(">f+++++++++", "dst-only.txt")
+    src, dst = two_way_rsync["src"], two_way_rsync["dst"]
+    asked = []
+
+    def fake_ask(side, path):
+        asked.append((side, path))
+        return "copy" if side == "source" else "delete"
+
+    monkeypatch.setattr(pyssh, "_ask_missing_action", fake_ask)
+    result = runner.invoke(
+        ssh_management,
+        ["sync", "-s", str(src), "-d", str(dst), "--two-way", "-y"],
+    )
+    assert result.exit_code == 0, result.output
+    assert asked == [("source", "src-only.txt"), ("destination", "dst-only.txt")]
+    assert any(
+        run["paths"] == ["src-only.txt"]
+        and "--files-from=" in " ".join(run["cmd"])
+        for run in two_way_rsync["runs"]
+    )
+    assert any(
+        run["paths"] == ["dst-only.txt"]
+        and "--delete-missing-args" in run["cmd"]
+        for run in two_way_rsync["runs"]
+    )
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [
+        ["--delete"],
+        ["--mirror"],
+        ["--existing"],
+        ["--ignore-existing"],
+        ["--files-from", "list.txt"],
+    ],
+)
+def test_two_way_rejects_one_way_only_options(runner, two_way_rsync, extra):
+    src, dst = two_way_rsync["src"], two_way_rsync["dst"]
+    result = runner.invoke(
+        ssh_management,
+        ["sync", "-s", str(src), "-d", str(dst), "--two-way", *extra],
+    )
+    assert result.exit_code != 0
+    assert "two-way" in result.output.lower() or "two-way" in result.stderr.lower()
+
+
+def test_two_way_requires_one_source_and_destination(runner, two_way_rsync, tmp_path):
+    src, dst = two_way_rsync["src"], two_way_rsync["dst"]
+    other = tmp_path / "other"
+    other.mkdir()
+    result = runner.invoke(
+        ssh_management,
+        ["sync", "-s", str(src), "-s", str(other), "-d", str(dst), "--two-way"],
+    )
+    assert result.exit_code != 0
+    assert "one source" in result.output.lower() or "one source" in result.stderr.lower()
+
+
+def test_two_way_file_list_prefixes_comment_like_names_and_escapes_display(
+    runner, two_way_rsync, monkeypatch
+):
+    two_way_rsync["push_output"] = "\n".join(
+        [
+            plan_line(">f+++++++++", "#hash"),
+            plan_line(">f+++++++++", ";semi"),
+            plan_line(">f+++++++++", "line\\#012break"),
+        ]
+    )
+    src, dst = two_way_rsync["src"], two_way_rsync["dst"]
+    captured = {"lists": [], "dry_runs": 0, "commands": []}
+
+    def capture_run(cmd, password, verbose, capture=False):
+        captured["commands"].append(list(cmd))
+        if "--dry-run" in cmd:
+            captured["dry_runs"] += 1
+            return (
+                two_way_rsync["push_output"]
+                if captured["dry_runs"] == 1
+                else two_way_rsync["pull_output"]
+            ).encode("utf-8", "surrogateescape")
+        for arg in cmd:
+            if arg.startswith("--files-from="):
+                captured["lists"].append(
+                    pyssh.Path(arg.split("=", 1)[1]).read_bytes()
+                )
+        return b""
+
+    monkeypatch.setattr(pyssh, "_run_rsync", capture_run)
+    result = runner.invoke(
+        ssh_management,
+        ["sync", "-s", str(src), "-d", str(dst), "--two-way", "--missing", "copy", "-y"],
+    )
+    assert result.exit_code == 0, result.output
+    # The raw newline must not be emitted into a plan line; it is escaped.
+    assert "line\nbreak" not in result.output
+    assert "line\\nbreak" in result.output
+    assert captured["lists"] == [b"/#hash\0/;semi\0/line\nbreak\0"]
+    assert all("--stats" not in cmd for cmd in captured["commands"])
+
+
+def test_two_way_accepts_an_ssh_config_host_without_forcing_port(
+    runner, two_way_rsync
+):
+    two_way_rsync["push_output"] = ""
+    two_way_rsync["pull_output"] = ""
+    result = runner.invoke(
+        ssh_management,
+        ["sync", "-s", "./site", "-d", "prod:/srv/site", "--two-way", "--dry-run"],
+    )
+    assert result.exit_code == 0, result.output
+    dry_runs = [run for run in two_way_rsync["runs"] if "--dry-run" in run["cmd"]]
+    assert len(dry_runs) == 2
+    for run in dry_runs:
+        ssh_command = run["cmd"][run["cmd"].index("-e") + 1]
+        assert "-p" not in ssh_command
+    assert dry_runs[0]["cmd"][-1] == "prod:/srv/site/"
+
+
+def test_missing_prompt_refuses_to_guess_in_a_non_interactive_session(monkeypatch):
+    monkeypatch.setattr(pyssh.sys.stdin, "isatty", lambda: False)
+    with pytest.raises(click.ClickException) as excinfo:
+        pyssh._ask_missing_action("source", "a.txt")
+    assert "--missing" in str(excinfo.value)
+
+
+def test_missing_prompt_asks_clearly_and_maps_the_answer(monkeypatch):
+    monkeypatch.setattr(pyssh.sys.stdin, "isatty", lambda: True)
+    asked = {}
+
+    def fake_prompt(message, **kwargs):
+        asked["message"] = message
+        asked["kwargs"] = kwargs
+        return "d"
+
+    monkeypatch.setattr(pyssh.click, "prompt", fake_prompt)
+    assert pyssh._ask_missing_action("source", "a.txt") == "delete"
+    assert "a.txt" in asked["message"]
+    assert "copy to destination" in asked["message"]
+    assert "delete from source" in asked["message"]
+
+
+def test_missing_option_without_two_way_is_rejected(runner, fake_rsync):
+    result = runner.invoke(
+        ssh_management,
+        ["sync", "-s", "./site", "-d", "me@host:/srv", "--missing", "copy"],
+    )
+    assert result.exit_code != 0
+    assert "--missing" in result.stderr
+    assert "cmd" not in fake_rsync
+
+
+def test_config_alias_password_checks_known_hosts_at_resolved_endpoint(
+    runner, fake_rsync, monkeypatch
+):
+    monkeypatch.setattr(pyssh.store, "get_secret", lambda name: "pw")
+    seen_options = []
+    monkeypatch.setattr(
+        pyssh.hosts,
+        "resolve_config",
+        lambda name, options=(): seen_options.append(tuple(options))
+        or pyssh.hosts.ResolvedConfig(name=name, hostname="10.0.0.5", user="me", port=2222),
+    )
+    checked = {}
+
+    def fake_is_known(host, port=22):
+        checked["host"] = host
+        checked["port"] = port
+        return True
+
+    monkeypatch.setattr(pyssh.knownhosts, "is_known", fake_is_known)
+    result = runner.invoke(
+        ssh_management,
+        ["sync", "-s", "./site", "-d", "prod:/srv/site", "-o", "Port=2222"],
+    )
+    assert result.exit_code == 0, result.output
+    assert checked == {"host": "10.0.0.5", "port": 2222}
+    assert ("Port=2222",) in seen_options
+    ssh_command = fake_rsync["cmd"][fake_rsync["cmd"].index("-e") + 1]
+    assert "-p" not in ssh_command
+
+
+def test_config_alias_with_explicit_user_still_resolves_for_known_hosts(
+    runner, fake_rsync, monkeypatch
+):
+    monkeypatch.setattr(pyssh.store, "get_secret", lambda name: "pw")
+    monkeypatch.setattr(
+        pyssh.hosts,
+        "resolve_config",
+        lambda name, options=(): pyssh.hosts.ResolvedConfig(
+            name=name, hostname="10.0.0.5", user="deploy", port=2222
+        ),
+    )
+    checked = {}
+
+    def fake_is_known(host, port=22):
+        checked["host"] = host
+        checked["port"] = port
+        return True
+
+    monkeypatch.setattr(pyssh.knownhosts, "is_known", fake_is_known)
+    result = runner.invoke(
+        ssh_management, ["sync", "-s", "./site", "-d", "me:prod:/srv/site"]
+    )
+    assert result.exit_code == 0, result.output
+    assert checked == {"host": "10.0.0.5", "port": 2222}
+
+
 def test_tunnel_refuses_a_busy_port(runner, monkeypatch):
     import socket
     from contextlib import closing
@@ -587,6 +1087,8 @@ def test_tunnel_accepts_a_config_name(runner, monkeypatch):
         ("host:/srv", "host"),
         ("mpars-bi:/srv/site", "mpars-bi"),
         ("me:secret@host:/srv", "host"),
+        ("me@host:2222:/srv", "host"),
+        ("prod:2222:/srv", "prod"),
     ],
 )
 def test_rsync_host_of(spec, host):

@@ -17,9 +17,12 @@ import shutil
 import signal
 import socket
 import subprocess
+import sys
+import tempfile
 import time
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from contextlib import closing, suppress
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Optional, Union
 
@@ -824,10 +827,11 @@ def double_tunnel(
             session.cleanup()
 
 
-#: ``user[:password]@host:/path``. Anything else -- a local path, a bare
-#: ``host:/path`` -- is handed to rsync untouched.
+#: ``[user[:password]@]host[:port]:path``. Anything without ``host:`` -- a
+#: local path -- is handed to rsync untouched.
 RSYNC_TARGET_RE = re.compile(
-    r"^(?P<user>[^@:/]+)(?::(?P<password>[^@]*))?@(?P<host>[^@:/]+):(?P<path>.*)$"
+    r"^(?:(?P<user>[^@:/]+)(?::(?P<password>[^@]*))?@)?"
+    r"(?P<host>[^@:/]+)(?::(?P<port>\d+))?:(?P<path>.*)$"
 )
 
 RSYNC_EPILOG = """\
@@ -852,21 +856,72 @@ Use --raw-patterns for verbatim rsync semantics.
 """
 
 
-def split_rsync_target(spec: str) -> tuple[str, Optional[str]]:
-    """Split an inline password out of an rsync target.
+@dataclass(frozen=True)
+class ParsedRsyncTarget:
+    """One side of a sync, split into what rsync and ssh each need."""
 
-    Returns the target as rsync should see it and the password, if any. Specs
-    that are not ``user[:password]@host:path`` -- local paths, bare
-    ``host:path`` -- come back unchanged.
+    target: str
+    host: Optional[str] = None
+    user: Optional[str] = None
+    port: Optional[int] = None
+    password: Optional[str] = None
+    path: str = ""
+
+    @property
+    def is_remote(self) -> bool:
+        return self.host is not None
+
+
+def parse_rsync_target(spec: str) -> ParsedRsyncTarget:
+    """Parse ``[user[:password]@]host[:port]:path`` or a local path.
+
+    ``.ssh/config`` host names are simply hosts with no ``@`` or port; their
+    path is still required, and ssh resolves the rest from the config.
     """
+    if spec.startswith("rsync://"):
+        # rsync daemon URLs are not SSH targets; leave them to rsync.
+        return ParsedRsyncTarget(target=spec, path=spec)
     match = RSYNC_TARGET_RE.match(spec)
-    if not match or match.group("password") is None:
-        return spec, None
-    user, host, path = match.group("user"), match.group("host"), match.group("path")
-    return f"{user}@{host}:{path}", match.group("password") or None
+    if not match:
+        return ParsedRsyncTarget(target=spec, path=spec)
+    user = match.group("user")
+    host = match.group("host")
+    password = match.group("password") or None
+    path = match.group("path")
+    if not path:
+        raise click.ClickException(
+            f"Remote target {spec!r} has no path after ':' (use host:/path or host:./path)."
+        )
+    port_text = match.group("port")
+    port = None
+    if port_text is not None:
+        port = int(port_text)
+        if not 1 <= port <= 65535:
+            raise click.ClickException(
+                f"Invalid SSH port {port_text!r} in {spec!r}; expected 1-65535."
+            )
+    target = f"{user}@{host}:{path}" if user else f"{host}:{path}"
+    return ParsedRsyncTarget(
+        target=target,
+        host=host,
+        user=user,
+        port=port,
+        password=password,
+        path=path,
+    )
 
 
-#: ``[user[:password]@]host:path`` -- the host part of a remote rsync target.
+def split_rsync_target(spec: str) -> tuple[str, Optional[str]]:
+    """Return the rsync-visible target and any inline password.
+
+    Explicit ports are stripped from the target because rsync has no port
+    syntax; the caller passes them to ssh via ``-p``.
+    """
+    parsed = parse_rsync_target(spec)
+    return parsed.target, parsed.password
+
+
+#: Kept for the TUI path completer, which only needs the host prefix.
 RSYNC_HOST_RE = re.compile(r"^(?:(?P<user>[^@:/]+)(?::[^@]*)?@)?(?P<host>[^@:/]+):(?!/{2})")
 
 
@@ -891,20 +946,40 @@ def _expand_local_glob(spec: str) -> list[str]:
 
 
 def rsync_host_of(spec: str) -> Optional[str]:
-    """The host an rsync target refers to, or ``None`` for a local path.
+    """The host an rsync target refers to, or ``None`` for a local path."""
+    return parse_rsync_target(spec).host
 
-    Used to look up a stored secret. The target string itself is never
-    rewritten: ssh resolves config host names for rsync already.
-    """
-    match = RSYNC_HOST_RE.match(spec)
-    return match.group("host") if match else None
+
+def _sync_known_endpoint(
+    target: ParsedRsyncTarget,
+    explicit_port: Optional[int],
+    ssh_options: Sequence[str] = (),
+) -> tuple[str, int]:
+    """Resolve the hostname and port known_hosts should be checked against."""
+    port = target.port if target.port is not None else explicit_port
+    if target.host:
+        # Even with an explicit user, the host part may be an ssh config alias
+        # (user@prod). ssh -G also sees -o options such as Port=2222.
+        resolved = hosts.resolve_config(target.host, ssh_options)
+        if resolved is not None:
+            return resolved.hostname, port if port is not None else resolved.port
+    return target.host or "", port if port is not None else 22
 
 
 def _rsync_ssh_command(
-    ssh_port: int, identity: Optional[str], ssh_options: tuple[str, ...], password: Optional[str]
+    ssh_port: Optional[int],
+    identity: Optional[str],
+    ssh_options: tuple[str, ...],
+    password: Optional[str],
 ) -> str:
-    """Build the ``-e`` transport rsync should use, as one shell-quoted string."""
-    parts = ["ssh", "-p", str(ssh_port)]
+    """Build the ``-e`` transport rsync should use, as one shell-quoted string.
+
+    No ``-p`` is emitted when no port was given, so a ``Port`` in an ssh config
+    host entry is not overridden by a hard-coded 22.
+    """
+    parts = ["ssh"]
+    if ssh_port is not None:
+        parts += ["-p", str(ssh_port)]
     if identity:
         parts += ["-i", str(Path(identity).expanduser())]
     for option in ssh_options:
@@ -916,21 +991,272 @@ def _rsync_ssh_command(
     return shlex.join(parts)
 
 
-def _run_rsync(cmd: list[str], password: Optional[str], verbose: int) -> None:
+def _run_rsync(
+    cmd: list[str], password: Optional[str], verbose: int, capture: bool = False
+) -> Union[str, bytes]:
     """Run a built rsync command, feeding sshpass a password file when needed."""
     password_file = None
     if password:
         password_file = _password_file(password, "rsync")
         cmd = ["sshpass", "-f", str(password_file)] + cmd
 
-    console.info(f"$ {' '.join(cmd)}", verbose, threshold=0)
+    console.info(f"$ {' '.join(cmd)}", verbose, threshold=1 if capture else 0)
     try:
-        result = subprocess.run(cmd, check=False)
+        if capture:
+            result = subprocess.run(cmd, check=False, capture_output=True)
+        else:
+            result = subprocess.run(cmd, check=False)
     finally:
         if password_file is not None:
             password_file.unlink(missing_ok=True)
     if result.returncode != 0:
-        raise click.ClickException(f"rsync exited with code {result.returncode}.")
+        detail = ""
+        if capture and getattr(result, "stderr", b""):
+            detail = f" {result.stderr.decode('utf-8', 'replace').strip()}"
+        raise click.ClickException(f"rsync exited with code {result.returncode}.{detail}")
+    return getattr(result, "stdout", b"") if capture else ""
+
+
+@dataclass(frozen=True)
+class TwoWayPlan:
+    """What two dry-run rsync passes found on each side."""
+
+    push_updates: tuple[str, ...] = ()
+    pull_updates: tuple[str, ...] = ()
+    source_only: tuple[str, ...] = ()
+    destination_only: tuple[str, ...] = ()
+    conflicts: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
+class TwoWayActions:
+    """The decided plan: transfers, deletions, skips and conflicts."""
+
+    push: tuple[str, ...] = ()
+    pull: tuple[str, ...] = ()
+    delete_source: tuple[str, ...] = ()
+    delete_destination: tuple[str, ...] = ()
+    skipped: tuple[tuple[str, str], ...] = ()
+    conflicts: tuple[str, ...] = ()
+    pending: tuple[tuple[str, str], ...] = ()
+
+
+def _build_two_way_plan(
+    push_output: Union[str, bytes], pull_output: Union[str, bytes]
+) -> TwoWayPlan:
+    push = {item.path: item for item in rsync.parse_itemized_changes(push_output)}
+    pull = {item.path: item for item in rsync.parse_itemized_changes(pull_output)}
+    conflicts = tuple(sorted(set(push) & set(pull)))
+    push_updates: list[str] = []
+    source_only: list[str] = []
+    for path in sorted(set(push) - set(pull)):
+        (source_only if push[path].created else push_updates).append(path)
+    pull_updates: list[str] = []
+    destination_only: list[str] = []
+    for path in sorted(set(pull) - set(push)):
+        (destination_only if pull[path].created else pull_updates).append(path)
+    return TwoWayPlan(
+        push_updates=tuple(push_updates),
+        pull_updates=tuple(pull_updates),
+        source_only=tuple(source_only),
+        destination_only=tuple(destination_only),
+        conflicts=conflicts,
+    )
+
+
+def _resolve_two_way_plan(
+    plan: TwoWayPlan,
+    policy: str,
+    ask: Optional[Callable[[str, str], str]],
+) -> TwoWayActions:
+    push = set(plan.push_updates)
+    pull = set(plan.pull_updates)
+    delete_source: list[str] = []
+    delete_destination: list[str] = []
+    skipped: list[tuple[str, str]] = []
+    pending: list[tuple[str, str]] = []
+    sides = (
+        ("source", plan.source_only),
+        ("destination", plan.destination_only),
+    )
+    for side, entries in sides:
+        for path in entries:
+            action = policy
+            if action == "ask":
+                if ask is None:
+                    pending.append((side, path))
+                    continue
+                action = ask(side, path)
+            if action == "copy":
+                (push if side == "source" else pull).add(path)
+            elif action == "delete":
+                (delete_source if side == "source" else delete_destination).append(path)
+            elif action == "skip":
+                skipped.append((side, path))
+    return TwoWayActions(
+        push=tuple(sorted(push)),
+        pull=tuple(sorted(pull)),
+        delete_source=tuple(delete_source),
+        delete_destination=tuple(delete_destination),
+        skipped=tuple(skipped),
+        conflicts=plan.conflicts,
+        pending=tuple(pending),
+    )
+
+
+def _ask_missing_action(side: str, path: str) -> str:
+    if not sys.stdin.isatty():
+        raise click.ClickException(
+            "Files exist on only one side. Use --missing copy, --missing delete, or "
+            "--missing skip (or run in an interactive terminal to choose per file)."
+        )
+    other = "destination" if side == "source" else "source"
+    answer = click.prompt(
+        f"{path!r} exists only on the {side}. Choose: "
+        f"[c] copy to {other}, [d] delete from {side}, [s] skip",
+        type=click.Choice(["c", "d", "s"], case_sensitive=False),
+        default="s",
+        show_default=False,
+        err=True,
+    )
+    return {"c": "copy", "d": "delete", "s": "skip"}[answer.lower()]
+
+
+def _normalize_sync_root(target: str) -> str:
+    return target if target.endswith("/") else f"{target}/"
+
+
+def _safe_relative_path(item: str) -> Path:
+    relative = Path(item)
+    if relative.is_absolute() or ".." in relative.parts:
+        raise click.ClickException(f"Refusing unsafe sync path {item!r}.")
+    return relative
+
+
+def _write_nul_list(path: Path, paths: Sequence[str]) -> None:
+    data = bytearray()
+    for item in paths:
+        _safe_relative_path(item)
+        # Leading "/" anchors the entry to the transfer root and stops rsync's
+        # --files-from from treating "#..." or ";..." as comments.
+        data += b"/" + item.encode("utf-8", "surrogateescape") + b"\0"
+    path.write_bytes(bytes(data))
+
+
+def _display_path(path: str) -> str:
+    """Quote a path safely for terminal output, escaping control characters."""
+    return repr(path)
+
+
+def _print_two_way_plan(actions: TwoWayActions, dry_run: bool) -> None:
+    prefix = "Would " if dry_run else ""
+    lines: list[str] = []
+    lines += [
+        f"{prefix}copy source -> destination: {_display_path(path)}" for path in actions.push
+    ]
+    lines += [
+        f"{prefix}copy destination -> source: {_display_path(path)}" for path in actions.pull
+    ]
+    lines += [
+        f"{prefix}delete from source: {_display_path(path)}" for path in actions.delete_source
+    ]
+    lines += [
+        f"{prefix}delete from destination: {_display_path(path)}"
+        for path in actions.delete_destination
+    ]
+    lines += [
+        f"{prefix}skip {side}-only file: {_display_path(path)}"
+        for side, path in actions.skipped
+    ]
+    lines += [
+        f"{prefix}ask about {side}-only file: {_display_path(path)} (copy or delete?)"
+        for side, path in actions.pending
+    ]
+    lines += [
+        f"{prefix}leave conflict unchanged: {_display_path(path)}"
+        for path in actions.conflicts
+    ]
+    if not lines:
+        console.result("Already in sync.")
+        return
+    for line in lines:
+        console.result(line)
+
+
+def _run_two_way_transfer(
+    source_root: str,
+    destination_root: str,
+    paths: Sequence[str],
+    base: rsync.RsyncOptions,
+    password: Optional[str],
+    verbose: int,
+) -> None:
+    if not paths:
+        return
+    with tempfile.TemporaryDirectory(prefix="pyssh-sync-") as tmp:
+        list_path = Path(tmp) / "files"
+        _write_nul_list(list_path, paths)
+        options = replace(
+            base,
+            sources=(source_root,),
+            destination=destination_root,
+            delete=False,
+            mirror=False,
+            delete_missing_args=False,
+            files_from=str(list_path),
+            files_from_zero=True,
+            exclude=(),
+            match=(),
+            gitignore=False,
+            min_size=None,
+            max_size=None,
+            raw_patterns=False,
+            out_format=None,
+            dry_run=False,
+        )
+        _run_rsync(rsync.build_rsync_command(options), password, verbose)
+
+
+def _run_two_way_deletions(
+    destination_root: str,
+    paths: Sequence[str],
+    base: rsync.RsyncOptions,
+    password: Optional[str],
+    verbose: int,
+) -> None:
+    if not paths:
+        return
+    with tempfile.TemporaryDirectory(prefix="pyssh-sync-delete-") as tmp:
+        empty = Path(tmp) / "empty"
+        empty.mkdir()
+        for item in paths:
+            relative = _safe_relative_path(item)
+            parent = relative.parent
+            if parent.parts:
+                (empty / parent).mkdir(parents=True, exist_ok=True)
+        list_path = Path(tmp) / "delete"
+        _write_nul_list(list_path, paths)
+        options = replace(
+            base,
+            sources=(f"{empty}/",),
+            destination=destination_root,
+            delete=False,
+            mirror=False,
+            delete_missing_args=True,
+            files_from=str(list_path),
+            files_from_zero=True,
+            exclude=(),
+            match=(),
+            gitignore=False,
+            min_size=None,
+            max_size=None,
+            raw_patterns=False,
+            checksum=False,
+            size_only=False,
+            out_format=None,
+            dry_run=False,
+        )
+        _run_rsync(rsync.build_rsync_command(options), password, verbose)
 
 
 @ssh_management.command("sync", epilog=RSYNC_EPILOG)
@@ -940,9 +1266,9 @@ def _run_rsync(cmd: list[str], password: Optional[str], verbose: int) -> None:
     required=True,
     multiple=True,
     type=RsyncTargetType(),
-    help="Local path or glob, or 'user[:password]@host:/remote/path', or a bare "
-    "'~/.ssh/config' host name as 'host:/remote/path'. Repeatable, to transfer "
-    "several files or directories to one destination.",
+    help="Local path or glob, or '[user[:password]@]host[:port]:/remote/path'. "
+    "A host from ~/.ssh/config works as 'host:/path' (its Port and User are used). "
+    "Repeatable, to transfer several files or directories to one destination.",
 )
 @click.option(
     "-d",
@@ -950,8 +1276,27 @@ def _run_rsync(cmd: list[str], password: Optional[str], verbose: int) -> None:
     required=True,
     prompt=True,
     type=RsyncTargetType(),
-    help="Local path, or 'user[:password]@host:/remote/path', or a bare "
-    "'~/.ssh/config' host name as 'host:/remote/path'.",
+    help="Local path, or '[user[:password]@]host[:port]:/remote/path'. "
+    "A host from ~/.ssh/config works as 'host:/path' (its Port and User are used).",
+)
+# ── mode ──
+@click.option(
+    "--two-way",
+    "--bidirectional",
+    "two_way",
+    is_flag=True,
+    help="Sync two directories both ways: newer files replace older ones, and "
+    "files present on only one side are offered for copy/delete/skip. Needs "
+    "exactly one source and one destination; contents are matched one-to-one.",
+)
+@click.option(
+    "--missing",
+    type=click.Choice(["ask", "copy", "delete", "skip"], case_sensitive=False),
+    default="ask",
+    show_default=True,
+    help="What to do with files that exist on only one side in --two-way mode. "
+    "'ask' prompts for each file; 'copy' sends it to the other side; 'delete' "
+    "removes it from the side where it exists; 'skip' leaves it alone.",
 )
 # ── matching and filtering ──
 @click.option(
@@ -1025,10 +1370,8 @@ def _run_rsync(cmd: list[str], password: Optional[str], verbose: int) -> None:
 @click.option(
     "-p",
     "--ssh-port",
-    default=22,
-    show_default=True,
     type=click.IntRange(1, 65535),
-    help="SSH port of the remote side.",
+    help="SSH port of the remote side. Omit it to use ~/.ssh/config's Port (or 22).",
 )
 @click.option(
     "--identity",
@@ -1084,6 +1427,8 @@ def _run_rsync(cmd: list[str], password: Optional[str], verbose: int) -> None:
 def sync(
     source: tuple[str, ...],
     destination: str,
+    two_way: bool,
+    missing: str,
     match: tuple[str, ...],
     exclude: tuple[str, ...],
     match_from: Optional[str],
@@ -1097,7 +1442,7 @@ def sync(
     mirror: bool,
     backup_dir: Optional[str],
     stats: bool,
-    ssh_port: int,
+    ssh_port: Optional[int],
     identity: Optional[str],
     ssh_options: tuple[str, ...],
     bwlimit: Optional[str],
@@ -1117,60 +1462,107 @@ def sync(
     Wraps `rsync -azP -e "ssh -p <port>"`. Arguments are passed to rsync
     directly (no shell), so paths with spaces or quotes are safe. Without
     --ignore-existing, --update is used: only newer source files transfer.
+    Hosts from ~/.ssh/config work as `host:/path`; their Port/User are honored.
+
+    \b
+    With --two-way, the two directories are compared first: newer files replace
+    older ones in either direction, files existing on only one side are asked
+    about (or handled with --missing), and conflicting equal-timestamp files are
+    left untouched. --dry-run prints the complete plan without changing anything.
 
     \b
     Examples:
       pyssh sync -s ./site -d me@vps:/srv/site -p 22
+      pyssh sync -s ./site -d prod:/srv/site
       pyssh sync -s ./photos -d me@vps:/srv/pics --match '*.{jpg,png}'
+      pyssh sync -s ./site -d me@vps:2222:/srv/site --two-way --dry-run
+      pyssh sync -s ./site -d prod:/srv/site --two-way --missing copy
       pyssh sync -s ./repo -d me@vps:/srv/repo --gitignore -e '.git'
       pyssh sync -s ./site -d me@vps:/srv/site --mirror --dry-run
       pyssh sync -s me@vps:/srv/site -d ./backup --bwlimit 500k
       pyssh sync -s a.txt -s b.txt -s './photos/*.jpg' -d me@vps:/srv/
     """
+    if two_way:
+        incompatible = [
+            flag
+            for enabled, flag in (
+                (delete, "--delete"),
+                (mirror, "--mirror"),
+                (existing, "--existing"),
+                (ignore_existing, "--ignore-existing"),
+                (files_from is not None, "--files-from"),
+            )
+            if enabled
+        ]
+        if incompatible:
+            raise click.ClickException(
+                f"{', '.join(incompatible)} cannot be used with --two-way; "
+                "two-way handles missing files with --missing and its own delete confirmation."
+            )
+        if len(source) != 1:
+            raise click.ClickException(
+                "Two-way sync needs exactly one source and one destination directory."
+            )
+    elif missing != "ask":
+        raise click.ClickException("--missing only applies to --two-way.")
+
     _require("rsync", "Install rsync (Termux: `pkg install rsync`).")
 
-    resolved_sources: list[str] = []
+    parsed_sources = [parse_rsync_target(spec) for spec in source]
+    parsed_destination = parse_rsync_target(destination)
+    all_targets = (*parsed_sources, parsed_destination)
+
     password: Optional[str] = None
-    password_target: Optional[str] = None
-    for spec in source:
-        target, spec_password = split_rsync_target(spec)
-        if spec_password:
+    password_target: Optional[ParsedRsyncTarget] = None
+    for parsed in all_targets:
+        if parsed.password:
             if password:
                 raise click.ClickException(
                     "Only one side can carry a password; rsync opens a single SSH connection."
                 )
-            password = spec_password
-            password_target = target
-        resolved_sources.extend(_expand_local_glob(target))
+            password = parsed.password
+            password_target = parsed
 
-    destination, destination_password = split_rsync_target(destination)
-    if destination_password:
-        if password:
-            raise click.ClickException(
-                "Only one side can carry a password; rsync opens a single SSH connection."
-            )
-        password = destination_password
-        password_target = destination
+    target_ports = {parsed.port for parsed in all_targets if parsed.port is not None}
+    if len(target_ports) > 1:
+        raise click.ClickException(
+            f"Targets request different SSH ports ({', '.join(map(str, sorted(target_ports)))})."
+        )
+    target_port = next(iter(target_ports), None)
+    if ssh_port is not None and target_port is not None and ssh_port != target_port:
+        raise click.ClickException(
+            f"--ssh-port {ssh_port} conflicts with the port {target_port} in the target."
+        )
+    effective_port = ssh_port if ssh_port is not None else target_port
 
-    hosts_seen = {host for host in (rsync_host_of(s) for s in (*resolved_sources, destination)) if host}
+    resolved_sources: list[str] = []
+    for parsed in parsed_sources:
+        if parsed.is_remote:
+            resolved_sources.append(parsed.target)
+        else:
+            resolved_sources.extend(_expand_local_glob(parsed.target))
+    destination = parsed_destination.target
+
+    hosts_seen = {parsed.host for parsed in all_targets if parsed.host}
     if len(hosts_seen) > 1:
         raise click.ClickException(
             f"Sources and destination point at different hosts ({', '.join(sorted(hosts_seen))}); "
             "rsync opens a single SSH connection."
         )
 
-    password_host = rsync_host_of(password_target) if password_target else None
     if password is None:
-        for spec in (*resolved_sources, destination):
-            host = rsync_host_of(spec)
-            if host and "@" not in spec.split(":", 1)[0]:
-                password = store.get_secret(host)
+        for parsed in all_targets:
+            if parsed.host and parsed.user is None:
+                password = store.get_secret(parsed.host)
                 if password:
-                    password_host = host
+                    password_target = parsed
                     break
 
-    if password and password_host:
-        knownhosts.require_known(password_host, password_host, ssh_port)
+    if password and password_target:
+        known_host, known_port = _sync_known_endpoint(
+            password_target, effective_port, ssh_options
+        )
+        knownhosts.require_known(password_target.target, known_host, known_port)
 
     if exclude_from:
         exclude = (*exclude, *rsync.read_pattern_file(Path(exclude_from)))
@@ -1180,7 +1572,7 @@ def sync(
     plan = rsync.RsyncOptions(
         sources=tuple(resolved_sources),
         destination=destination,
-        ssh_command=_rsync_ssh_command(ssh_port, identity, ssh_options, password),
+        ssh_command=_rsync_ssh_command(effective_port, identity, ssh_options, password),
         ignore_existing=ignore_existing,
         existing=existing,
         checksum=checksum,
@@ -1202,6 +1594,73 @@ def sync(
         raw_patterns=raw_patterns,
         verbose=verbose,
     )
+    if two_way:
+        if len(resolved_sources) != 1:
+            raise click.ClickException(
+                "Two-way sync needs exactly one source and one destination directory."
+            )
+        source_root = _normalize_sync_root(resolved_sources[0])
+        destination_root = _normalize_sync_root(destination)
+        base = replace(
+            plan,
+            sources=(source_root,),
+            destination=destination_root,
+            delete=False,
+            mirror=False,
+            ignore_existing=False,
+            existing=False,
+            files_from=None,
+        )
+        plan_base = replace(
+            base,
+            dry_run=True,
+            out_format=rsync.PLAN_OUT_FORMAT,
+            backup_dir=None,
+            stats=False,
+            verbose=0,
+        )
+        # --stats is a summary flag; in two-way mode a plan run has no summary
+        # and multiple action passes would repeat it, so drop it there.
+        base = replace(base, stats=False)
+        if stats and not dry_run:
+            console.warn("--stats is not reported per pass in --two-way mode; ignoring it.")
+        forward = replace(plan_base, sources=(source_root,), destination=destination_root)
+        reverse = replace(plan_base, sources=(destination_root,), destination=source_root)
+        push_output = _run_rsync(
+            rsync.build_rsync_command(forward), password, verbose, capture=True
+        )
+        pull_output = _run_rsync(
+            rsync.build_rsync_command(reverse), password, verbose, capture=True
+        )
+        changes = _build_two_way_plan(push_output, pull_output)
+        actions = _resolve_two_way_plan(
+            changes, missing, None if dry_run else _ask_missing_action
+        )
+        _print_two_way_plan(actions, dry_run)
+        if dry_run:
+            return
+        delete_count = len(actions.delete_source) + len(actions.delete_destination)
+        if delete_count and not console.confirm(
+            f"Delete {console.plural(delete_count, 'selected file')}?",
+            assume_yes,
+            default=False,
+        ):
+            raise click.Abort()
+        base = replace(base, dry_run=False)
+        _run_two_way_transfer(
+            source_root, destination_root, actions.push, base, password, verbose
+        )
+        _run_two_way_transfer(
+            destination_root, source_root, actions.pull, base, password, verbose
+        )
+        _run_two_way_deletions(
+            source_root, actions.delete_source, base, password, verbose
+        )
+        _run_two_way_deletions(
+            destination_root, actions.delete_destination, base, password, verbose
+        )
+        return
+
     cmd = rsync.build_rsync_command(plan)
 
     if plan.deletes and not dry_run:

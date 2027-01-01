@@ -563,7 +563,7 @@ refused; swapping two names is not, because the result is unambiguous.
 
 | Format | Rewritten | Kept exactly |
 | --- | --- | --- |
-| CSV | the header line | every data row, byte for byte, including quoting and CRLF |
+| CSV | the header line | every data row, byte for byte, including quoting and mixed line endings inside fields |
 | Excel | the header cells | formulas, styles, column widths, other sheets, macros |
 | JSON | the renamed keys | key order, indentation, the envelope around `--root`, trailing newline |
 

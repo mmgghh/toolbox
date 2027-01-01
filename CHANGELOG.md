@@ -21,6 +21,15 @@ This project follows [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- **`pyssh sync --two-way`** compares both directories first, copies newer files
+  in either direction, leaves equal-timestamp conflicts untouched, and lists
+  one-sided files so you can copy, delete or skip them (`--missing ask|copy|delete|skip`,
+  with per-file prompts by default). `--dry-run` prints the full plan without
+  prompting or changing anything. Sync targets now accept
+  `[user[:password]@]host[:port]:path` as well as `~/.ssh/config` host names
+  like `host:/path`; omitting `-p/--ssh-port` honors the config's `Port` instead
+  of forcing 22.
+
 - **`pytime auto` entries now carry a two-axis taxonomy: a window `kind`
   (`editor`, `terminal`, `browser`, `app`) and a rich `category`
   (`development`, `ai`, `documents`, `communication`, `media`, `system`,
@@ -203,6 +212,8 @@ This project follows [Semantic Versioning](https://semver.org/).
 
 - `pystr search` now matches both the query and the selected tags when
   reading from `--text` or `--stdin`. Previously only the tags were used.
+
+- `pydata edit` preserves mixed line endings inside quoted CSV fields when renaming a column.
 
 - **`pypdf2md` read a merged cell as several.** The cells of a table were
   taken from columns shared by every row, but a merged cell is only a row where

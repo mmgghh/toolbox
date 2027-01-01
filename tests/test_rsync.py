@@ -206,6 +206,61 @@ def test_files_from_is_passed_through():
     assert "--files-from=/tmp/list.txt" in cmd
 
 
+def test_files_from_zero_adds_from0():
+    cmd = rsync.build_rsync_command(
+        options(files_from="/tmp/list.bin", files_from_zero=True)
+    )
+    assert "--from0" in cmd
+
+
+def test_delete_missing_args_is_passed_through():
+    cmd = rsync.build_rsync_command(options(delete_missing_args=True))
+    assert "--delete-missing-args" in cmd
+
+
+def test_out_format_is_passed_through():
+    cmd = rsync.build_rsync_command(options(out_format="pyssh|%i|%n"))
+    assert "--out-format=pyssh|%i|%n" in cmd
+
+
+# ── itemized dry-run output ─────────────────────────────────────────
+
+def test_parse_itemized_changes_keeps_files_and_skips_directories():
+    output = "\n".join(
+        [
+            "sending incremental file list",
+            "pyssh|>f+++++++++|new.txt",
+            "pyssh|>f.s.......|changed.txt",
+            "pyssh|cL+++++++++|link",
+            "pyssh|cd+++++++++|dir/",
+            "pyssh|>f+++++++++|a|b.txt",
+            r"pyssh|>f+++++++++|line\#012break.txt",
+            "sent 1 bytes",
+        ]
+    )
+    changes = rsync.parse_itemized_changes(output)
+    assert [(item.path, item.created) for item in changes] == [
+        ("new.txt", True),
+        ("changed.txt", False),
+        ("link", True),
+        ("a|b.txt", True),
+        ("line\nbreak.txt", True),
+    ]
+
+
+def test_parse_itemized_changes_ignores_unprefixed_lines():
+    assert rsync.parse_itemized_changes("rsync says >f+++++++++ no.txt\n") == []
+
+
+def test_itemized_paths_keep_raw_bytes_for_non_utf8_names():
+    output = b"pyssh|>f+++++++++|caf\\#303\\#251\npyssh|>f+++++++++|bad\\#377name\n"
+    changes = rsync.parse_itemized_changes(output)
+    assert [change.path for change in changes] == [
+        "caf\u00e9",
+        "bad\udcffname",
+    ]
+
+
 # ── rejected combinations ───────────────────────────────────────────
 
 @pytest.mark.parametrize(

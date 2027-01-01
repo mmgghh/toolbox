@@ -16,7 +16,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Optional
+from typing import Optional, Union
 
 import click
 
@@ -50,6 +50,7 @@ class RsyncOptions:
     # safety
     delete: bool = False
     mirror: bool = False
+    delete_missing_args: bool = False
     backup_dir: Optional[str] = None
     stats: bool = False
     dry_run: bool = False
@@ -59,10 +60,13 @@ class RsyncOptions:
     match: tuple[str, ...] = field(default_factory=tuple)
     gitignore: bool = False
     files_from: Optional[str] = None
+    files_from_zero: bool = False
     min_size: Optional[str] = None
     max_size: Optional[str] = None
     raw_patterns: bool = False
 
+    # output
+    out_format: Optional[str] = None
     verbose: int = 0
 
     @property
@@ -252,6 +256,8 @@ def build_rsync_command(options: RsyncOptions) -> list[str]:
         cmd.append("--delete")
     if options.mirror:
         cmd.append("--delete-excluded")
+    if options.delete_missing_args:
+        cmd.append("--delete-missing-args")
     if options.backup_dir:
         cmd += ["--backup", f"--backup-dir={options.backup_dir}"]
 
@@ -265,10 +271,14 @@ def build_rsync_command(options: RsyncOptions) -> list[str]:
         cmd.append("--stats")
     if options.dry_run:
         cmd.append("--dry-run")
+    if options.out_format:
+        cmd.append(f"--out-format={options.out_format}")
     if options.sudo:
         cmd.append("--rsync-path=sudo rsync")
 
     cmd += ["-e", options.ssh_command]
+    if options.files_from_zero:
+        cmd.append("--from0")
     if options.files_from:
         cmd.append(f"--files-from={options.files_from}")
     cmd += _filter_rules(options)
@@ -277,3 +287,51 @@ def build_rsync_command(options: RsyncOptions) -> list[str]:
     # literal path instead of smuggled in as an rsync flag.
     cmd += ["--", *options.sources, options.destination]
     return cmd
+
+
+# ═══════════════════════════════════════════════════════════════════
+# Itemized dry-run output
+# ═══════════════════════════════════════════════════════════════════
+
+#: Prefix that separates our itemized lines from rsync's verbose headers.
+ITEMIZED_PREFIX = "pyssh"
+PLAN_OUT_FORMAT = f"{ITEMIZED_PREFIX}|%i|%n"
+
+_RSYNC_ESCAPE_RE = re.compile(rb"\\#([0-7]{3})")
+
+
+@dataclass(frozen=True)
+class ItemizedChange:
+    """One file rsync would change, parsed from ``--out-format`` output."""
+
+    code: str
+    path: str
+
+    @property
+    def created(self) -> bool:
+        """Whether the receiver does not have this path yet."""
+        return self.code.endswith("+++++++++")
+
+
+def _unescape_rsync_path(path: bytes) -> bytes:
+    return _RSYNC_ESCAPE_RE.sub(lambda match: bytes([int(match.group(1), 8)]), path)
+
+
+def parse_itemized_changes(output: Union[str, bytes]) -> list[ItemizedChange]:
+    """Parse ``PLAN_OUT_FORMAT`` lines, ignoring headers and directories.
+
+    Paths are reconstructed from rsync's octal escapes as bytes and decoded
+    with ``surrogateescape`` so a non-UTF-8 filename round-trips unchanged.
+    """
+    raw = output.encode("utf-8", "surrogateescape") if isinstance(output, str) else output
+    changes: list[ItemizedChange] = []
+    prefix = f"{ITEMIZED_PREFIX}|".encode()
+    for line in raw.splitlines():
+        if not line.startswith(prefix):
+            continue
+        _, code, path = line.split(b"|", 2)
+        decoded = _unescape_rsync_path(path).decode("utf-8", "surrogateescape")
+        if decoded.endswith("/"):
+            continue
+        changes.append(ItemizedChange(code=code.decode("ascii", "replace"), path=decoded))
+    return changes

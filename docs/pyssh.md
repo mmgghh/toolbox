@@ -298,13 +298,18 @@ tunnel-9998  | tunnel | socks5://127.0.0.1:9998  | me@vps.example.com  | 40312 |
 
 ## `sync`
 
-Wraps `rsync -azP -e "ssh -p <port>"`.
+One-way by default, wrapping `rsync -azP -e "ssh ..."`. Add `--two-way` to
+compare both directories and sync newer files in either direction.
 
 ```shell
 pyssh sync -s ./site -d me@vps:/srv/site -p 22
+pyssh sync -s ./site -d prod:/srv/site
+pyssh sync -s ./site -d me@vps:2222:/srv/site
 pyssh sync -s ./photos -d me@vps:/srv/pics --match '*.{jpg,png}'
 pyssh sync -s ./repo -d me@vps:/srv/repo --gitignore -e '.git'
 pyssh sync -s ./site -d me@vps:/srv/site --mirror --dry-run
+pyssh sync -s ./site -d prod:/srv/site --two-way --dry-run
+pyssh sync -s ./site -d prod:/srv/site --two-way --missing copy
 pyssh sync -s me@vps:/srv/site -d ./backup --bwlimit 500k --no-compress
 pyssh sync -s a.txt -s b.txt -s './photos/*.jpg' -d me@vps:/srv/
 ```
@@ -317,15 +322,53 @@ matching nothing is an error rather than a silent no-op. A remote source's
 glob (`me@vps:/srv/*.jpg`) is left untouched; rsync and the remote shell
 resolve that themselves.
 
-Either side may be `user@host:/path`, and — unlike plain rsync — also
-`user:password@host:/path`, which routes through `sshpass` exactly as the
+Either side may be `[user[:password]@]host[:port]:/path`. A host from
+`~/.ssh/config` works as `host:/path`; its `User`, `Port`, identity and
+`ProxyJump` are left to ssh. An explicit port can be written in the target
+(`me@host:2222:/srv` or `prod:2222:/srv`) or passed once with `-p/--ssh-port`;
+when neither is given, no `-p` is sent, so a configured `Port` is honored.
+Inline `user:password@host:/path` routes through `sshpass` exactly as the
 tunnel commands do. Only one of the sources or the destination may carry a
 password, and all sources plus the destination must point at the same host;
 rsync opens a single SSH connection.
 
 **Host keys.** When a password is used — inline or stored — `sync` refuses
 to connect to a host that is not already in `~/.ssh/known_hosts`, and prints
-the command that fixes it. Key authentication is unaffected.
+the command that fixes it. A config host is resolved through `ssh -G` first,
+so known_hosts is checked against its real hostname and port. Key
+authentication is unaffected.
+
+### Two-way sync
+
+```shell
+pyssh sync -s ./site -d prod:/srv/site --two-way --dry-run
+pyssh sync -s ./site -d prod:/srv/site --two-way
+```
+
+`--two-way` (alias `--bidirectional`) needs exactly one source and one
+destination directory; their contents are matched one-to-one. It first runs
+two rsync dry-runs (source → destination and destination → source) using the
+same filters and comparison options as a normal sync:
+
+- **Newer wins.** A newer file on either side replaces the older copy on the
+  other side.
+- **Equal timestamps are left alone.** If both sides differ but have the same
+  modification time, the path is reported as a conflict and neither copy is
+  overwritten.
+- **One-sided files are asked about.** A file present on only one side is
+  listed, and you choose to copy it to the other side, delete it from the side
+  where it exists, or skip it. With `--missing copy|delete|skip` you can make
+  that choice up front for every one-sided file; `--missing ask` (the default)
+  prompts once per file in an interactive terminal. `-y/--yes` confirms the
+  summary delete prompt but never chooses copy/delete for you.
+- **Dry-run shows the plan.** `--dry-run` prints would-copy, would-delete,
+  conflict and unresolved-ask lines without prompting or changing anything.
+- **Only chosen actions run.** Transfers use explicit file lists in each
+  direction, and deletions touch only the files you selected.
+
+`--delete`, `--mirror`, `--existing`, `--ignore-existing` and `--files-from`
+are one-way options and are rejected together with `--two-way`. Deletions
+still ask for one final confirmation unless `-y/--yes` is passed.
 
 ### Patterns
 
@@ -400,20 +443,27 @@ In pattern files, blank lines and lines starting with `#` or `;` are ignored.
 `--files-from` cannot be combined with `--match` or `--gitignore`, and does not
 recurse into directories named in the list.
 
-**Safety**
+**Mode and safety**
 
 | Option | Meaning |
 | --- | --- |
-| `--delete` | Delete destination files missing from the source |
-| `--mirror` | `--delete` plus `--delete-excluded` |
+| `--two-way`, `--bidirectional` | Compare both directories; newer files win on either side |
+| `--missing ask\|copy\|delete\|skip` | How `--two-way` handles files present on only one side |
+| `--delete` | Delete destination files missing from the source (one-way) |
+| `--mirror` | `--delete` plus `--delete-excluded` (one-way) |
 | `--backup-dir DIR` | Move deleted and overwritten files here instead of losing them |
 | `--stats` | Print rsync's transfer summary |
-| `-n, --dry-run` | Report what would transfer, change nothing |
-| `-y, --yes` | Skip the confirmation prompt |
+| `-n, --dry-run` | Show the plan; in `--two-way` mode list every planned action |
+| `-y, --yes` | Skip the deletion confirmation prompt |
 
-`--delete` and `--mirror` ask before running, naming the destination. A
-non-interactive session (pipe, cron, CI) takes the safe answer and aborts, so
-pass `-y` when you mean it. `--dry-run` never prompts.
+`--delete` and `--mirror` ask before running, naming the destination; two-way
+deletions ask once before applying the selected deletes. A non-interactive
+session (pipe, cron, CI) takes the safe answer and aborts, so pass `-y` when
+you mean it; for two-way missing files, pass `--missing copy|delete|skip` too.
+`--dry-run` never prompts or changes anything.
+
+Empty directories are not part of the two-way comparison; parent directories
+needed by transferred files are created automatically.
 
 Note that `--mirror` together with `--match` deletes everything at the
 destination that does not match the pattern — consistent, and the reason the
@@ -424,7 +474,7 @@ directory, which is rsync's own rule.
 
 | Option | Meaning |
 | --- | --- |
-| `-p, --ssh-port` | Remote SSH port (default 22) |
+| `-p, --ssh-port` | Remote SSH port; omit to use `~/.ssh/config`'s `Port` (or 22) |
 | `--identity` | Private key file |
 | `-o, --ssh-option` | Extra `ssh -o` option, repeatable |
 | `--bwlimit RATE` | Cap the transfer rate, e.g. `500k` |
