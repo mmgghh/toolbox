@@ -69,6 +69,7 @@ def test_nonexistent_directory_returns_none(tree):
 
 def test_home_expansion_is_used_only_for_the_filesystem_lookup(tree, monkeypatch):
     monkeypatch.setenv("HOME", str(tree))
+    monkeypatch.setenv("USERPROFILE", str(tree))
     suggestion = suggest(PathSuggester(), "~/al")
     # The suggestion keeps the user's "~" spelling rather than expanding it.
     assert suggestion == "~/alpha.txt"

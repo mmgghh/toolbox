@@ -211,6 +211,8 @@ This project follows [Semantic Versioning](https://semver.org/).
 ### Fixed
 
 - `pydata edit` keeps header fields containing line breaks quoted on Python 3.10 and older.
+- `pydata` CSV output and `filter --concise` now use platform-independent newlines on Windows.
+- Strict `--json` output writes UTF-8 bytes directly, avoiding a BOM under a UTF-16 `PYTHONIOENCODING` on Windows.
 - `pyps` imports cleanly on Windows and reports its `/proc` requirement instead of failing at startup.
 - `pyssh status` checks PIDs without terminating the process on Windows.
 - `pytime auto shell-init bash` works on macOS's bash 3.2 as well as newer bash releases.

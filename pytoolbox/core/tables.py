@@ -72,7 +72,7 @@ def render_csv(rows: Sequence[dict], headers: Sequence[str]) -> str:
     import io
 
     buffer = io.StringIO()
-    writer = csv.writer(buffer)
+    writer = csv.writer(buffer, lineterminator="\n")
     writer.writerow(headers)
     for row in rows:
         writer.writerow([_cell(_spreadsheet_cell(row.get(header))) for header in headers])

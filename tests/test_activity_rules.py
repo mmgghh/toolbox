@@ -386,7 +386,9 @@ def test_terminal_shell_init_title_and_claude(tmp_path, monkeypatch):
     repo = tmp_path / "home" / "projects" / "toolbox"
     (repo / ".git").mkdir(parents=True)
     (repo / "pytoolbox" / "core").mkdir(parents=True)
-    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    home = tmp_path / "home"
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("USERPROFILE", str(home))
     result = classify_window(WindowInfo("claude @ ~/projects/toolbox", "org.gnome.Terminal"))
     assert result.kind == "terminal"
     assert result.category == "ai"

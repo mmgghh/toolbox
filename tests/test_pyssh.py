@@ -403,13 +403,16 @@ def test_sync_rejects_a_regex_shaped_pattern(runner, fake_rsync):
 
 
 def test_sync_quotes_an_identity_path_with_spaces(runner, fake_rsync):
+    import shlex
+
     result = runner.invoke(
         ssh_management,
         ["sync", "-s", "a", "-d", "b", "--identity", "/my keys/id_ed25519"],
     )
     assert result.exit_code == 0, result.output
     ssh_command = fake_rsync["cmd"][fake_rsync["cmd"].index("-e") + 1]
-    assert "'/my keys/id_ed25519'" in ssh_command
+    expected = shlex.quote(str(pyssh.Path("/my keys/id_ed25519").expanduser()))
+    assert expected in ssh_command
 
 
 def test_sync_passes_extra_ssh_options(runner, fake_rsync):

@@ -105,8 +105,16 @@ def emit_json(payload: Any, *, strict: bool = False, compact: bool = False) -> N
     )
     if strict:
         # A filename can contain undecodable bytes that Python stores as
-        # surrogate escapes. Keep them escaped in the JSON string.
-        click.echo(rendered.encode("utf-8", errors="backslashreplace"))
+        # surrogate escapes. Keep them escaped in the JSON string. Write UTF-8
+        # bytes directly so a non-UTF-8 PYTHONIOENCODING cannot transcode them
+        # or prepend a BOM (notably on Windows).
+        data = (rendered + "\n").encode("utf-8", errors="backslashreplace")
+        binary = getattr(sys.stdout, "buffer", None)
+        if binary is not None:
+            binary.write(data)
+            binary.flush()
+        else:
+            click.echo(data)
     else:
         click.echo(rendered)
 

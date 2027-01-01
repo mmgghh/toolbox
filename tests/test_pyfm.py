@@ -302,13 +302,19 @@ def openable(tmp_path):
     (root / ".hidden.pdf").write_bytes(b"x")
     (root / "sub" / "deep.pdf").write_bytes(b"x" * 5000)
 
-    log = tmp_path / "opened.log"
+    log = tmp_path / "opened"
     opener = tmp_path / "fakeopen.py"
     opener.write_text(
+        "import os\n"
         "import sys\n"
+        "import uuid\n"
         "from pathlib import Path\n"
-        f"with Path({str(log)!r}).open('a', encoding='utf-8') as handle:\n"
-        "    handle.write(sys.argv[1] + '\\n')\n",
+        f"directory = Path({str(log)!r})\n"
+        "directory.mkdir(parents=True, exist_ok=True)\n"
+        "stem = f'{os.getpid()}-{uuid.uuid4().hex}'\n"
+        "temporary = directory / (stem + '.tmp')\n"
+        "temporary.write_text(sys.argv[1], encoding='utf-8')\n"
+        "os.replace(temporary, directory / (stem + '.txt'))\n",
         encoding="utf-8",
     )
     opener_command = f'"{sys.executable}" "{opener}"'
@@ -316,13 +322,16 @@ def openable(tmp_path):
 
 
 def _opened(log, expected):
-    """Wait for the detached opener processes to write their lines."""
+    """Wait for the detached opener processes to record their arguments."""
     for _ in range(100):
-        names = [Path(line).name for line in log.read_text().splitlines()] if log.exists() else []
-        if len(names) >= expected:
-            return names
+        if log.exists():
+            paths = list(log.glob("*.txt"))
+            if len(paths) >= expected:
+                return [Path(path.read_text(encoding="utf-8")).name for path in paths]
         time.sleep(0.05)
-    return names
+    if not log.exists():
+        return []
+    return [Path(path.read_text(encoding="utf-8")).name for path in log.glob("*.txt")]
 
 
 def test_open_lists_matches_and_counts_them(runner, openable):

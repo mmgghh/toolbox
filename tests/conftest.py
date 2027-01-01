@@ -11,6 +11,17 @@ from click.testing import CliRunner
 # Click available on Python 3.9) fold stderr into stdout unless asked not to.
 _MIXES_STDERR = "mix_stderr" in inspect.signature(CliRunner.__init__).parameters
 
+if _MIXES_STDERR:
+    # Older Click's Result.output is stdout only once stderr is captured
+    # separately, while newer Click's output is the interleaved terminal view.
+    # Restore the newer meaning so tests can keep reading errors from output
+    # without losing the clean stdout/stderr split.
+    from click.testing import Result
+
+    Result.output = property(
+        lambda self: self.stdout + (self.stderr if self.stderr_bytes is not None else "")
+    )
+
 
 @pytest.fixture
 def runner() -> CliRunner:

@@ -50,8 +50,10 @@ def fake_systemd(tmp_path, monkeypatch):
 
 
 def test_render_unit_pins_python_db_and_path(tmp_path):
-    text = activity_service.render_unit(tmp_path / "my db.db", 5, 10, python="/venv/bin/python", path_env="/a:/b")
-    assert f'ExecStart=/venv/bin/python -m pytoolbox.pytime --db "{tmp_path / "my db.db"}" auto watch' in text
+    db = tmp_path / "my db.db"
+    text = activity_service.render_unit(db, 5, 10, python="/venv/bin/python", path_env="/a:/b")
+    expected_db = activity_service._quote(str(db))
+    assert f"ExecStart=/venv/bin/python -m pytoolbox.pytime --db {expected_db} auto watch" in text
     assert "--interval 5 --idle-timeout 10" in text
     assert "Environment=PATH=/a:/b" in text
     assert "WantedBy=graphical-session.target" in text
@@ -67,8 +69,8 @@ def test_install_now_writes_unit_and_starts(runner, fake_systemd, tmp_path):
     result = runner.invoke(time_cli, ["auto", "service", "install", "--now", "--interval", "7"])
     assert result.exit_code == 0, result.output
     unit = (tmp_path / "config" / "systemd" / "user" / "pytime-auto.service").read_text()
-    assert sys.executable in unit
-    assert str(tmp_path / "pytime.db") in unit
+    assert activity_service._quote(sys.executable) in unit
+    assert activity_service._quote(str(tmp_path / "pytime.db")) in unit
     assert "--interval 7" in unit
     assert ["daemon-reload"] in fake_systemd
     assert ["import-environment", "WAYLAND_DISPLAY", "XDG_CURRENT_DESKTOP"] in fake_systemd
