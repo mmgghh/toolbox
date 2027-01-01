@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import sys
 import time
 from pathlib import Path
 
@@ -302,10 +303,16 @@ def openable(tmp_path):
     (root / "sub" / "deep.pdf").write_bytes(b"x" * 5000)
 
     log = tmp_path / "opened.log"
-    opener = tmp_path / "fakeopen"
-    opener.write_text(f'#!/bin/sh\necho "$1" >> {log}\n', encoding="utf-8")
-    opener.chmod(0o755)
-    return root, opener, log
+    opener = tmp_path / "fakeopen.py"
+    opener.write_text(
+        "import sys\n"
+        "from pathlib import Path\n"
+        f"with Path({str(log)!r}).open('a', encoding='utf-8') as handle:\n"
+        "    handle.write(sys.argv[1] + '\\n')\n",
+        encoding="utf-8",
+    )
+    opener_command = f'"{sys.executable}" "{opener}"'
+    return root, opener_command, log
 
 
 def _opened(log, expected):

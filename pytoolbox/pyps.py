@@ -9,7 +9,6 @@ unmodified on a phone and on a Debian box.
 from __future__ import annotations
 
 import os
-import pwd
 import shutil
 import signal as signal_module
 import socket
@@ -32,6 +31,11 @@ from pytoolbox.core.options import (
     yes_option,
 )
 from pytoolbox.pynet import parse_ports
+
+try:
+    import pwd
+except ImportError:  # Windows has no pwd module; pyps commands already require /proc.
+    pwd = None  # type: ignore[assignment]
 
 PROC = Path("/proc")
 
@@ -91,10 +95,12 @@ class ProcessInfo:
     @property
     def user(self) -> str:
         """Username for :attr:`uid`, or the raw uid when it has no passwd entry."""
-        try:
-            return pwd.getpwuid(self.uid).pw_name
-        except KeyError:
-            return str(self.uid)
+        if pwd is not None:
+            try:
+                return pwd.getpwuid(self.uid).pw_name
+            except KeyError:
+                pass
+        return str(self.uid)
 
     def as_row(self, total_mem: int) -> dict:
         """Row form used by table/JSON output."""

@@ -53,8 +53,11 @@ def rewrite_csv(text: str, plan: RenamePlan, delimiter: str) -> str:
     ending = last[len(last.rstrip("\r\n")):]
 
     buffer = io.StringIO()
-    csv.writer(buffer, delimiter=delimiter, lineterminator="").writerow(header)
-    return buffer.getvalue() + ending + "".join(lines[consumed:])
+    # Keep both newline characters in lineterminator so csv.writer quotes
+    # fields containing an embedded line break on every supported Python
+    # version, then drop the terminator and splice the original ending back.
+    csv.writer(buffer, delimiter=delimiter, lineterminator="\r\n").writerow(header)
+    return buffer.getvalue()[:-2] + ending + "".join(lines[consumed:])
 
 
 def rewrite_json(text: str, plan: RenamePlan, root: str = "") -> str:

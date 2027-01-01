@@ -84,6 +84,7 @@ def test_asking_for_libreoffice_without_it_says_what_to_do(document, tmp_path, n
     assert "--engine markdown" in result.stderr
 
 
+@needs_fonts
 def test_markdown_engine_never_calls_libreoffice(document, tmp_path, fake_soffice, runner):
     result = runner.invoke(docx2pdf_cli, [str(document), "--engine", "markdown", "-o", str(tmp_path / "x.pdf")])
     assert result.exit_code == 0, result.output
@@ -142,6 +143,7 @@ def test_output_option_rejects_a_batch(tmp_path, fake_soffice, runner):
     assert result.exit_code != 0
 
 
+@needs_fonts
 def test_one_bad_file_does_not_abandon_the_batch(tmp_path, fake_soffice, runner):
     good = build_docx(tmp_path / "good.docx", BODY)
     broken = tmp_path / "broken.docx"

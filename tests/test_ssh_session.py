@@ -9,7 +9,11 @@ from pytoolbox.ssh import session
 
 @pytest.fixture(autouse=True)
 def isolated_runtime(tmp_path, monkeypatch):
-    monkeypatch.setenv("PYTOOLBOX_HOME", str(tmp_path / "home"))
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("PYTOOLBOX_HOME", "home")
+    # The control-socket logic is POSIX-shaped; exercise it on every platform
+    # even though Windows normally disables it.
+    monkeypatch.setattr(session.paths, "is_windows", lambda: False)
 
 
 def _fake_ssh(monkeypatch, returncode, stderr="", stdout=""):

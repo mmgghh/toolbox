@@ -19,8 +19,14 @@ from pytoolbox.pyssh import ssh_management
 
 @pytest.fixture(autouse=True)
 def isolated_runtime(tmp_path, monkeypatch):
-    """Keep PID and password files inside the test's own directory."""
-    monkeypatch.setenv("PYTOOLBOX_HOME", str(tmp_path / "home"))
+    """Keep PID and password files inside the test's own directory.
+
+    A relative home keeps Unix socket paths short even when the platform's
+    temporary directory is deeply nested (macOS).
+    """
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("PYTOOLBOX_HOME", "home")
+    monkeypatch.setattr(pyssh.session.paths, "is_windows", lambda: False)
 
 
 # ── server specs ────────────────────────────────────────────────────

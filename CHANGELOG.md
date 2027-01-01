@@ -210,6 +210,11 @@ This project follows [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- `pydata edit` keeps header fields containing line breaks quoted on Python 3.10 and older.
+- `pyps` imports cleanly on Windows and reports its `/proc` requirement instead of failing at startup.
+- `pyssh status` checks PIDs without terminating the process on Windows.
+- `pytime auto shell-init bash` works on macOS's bash 3.2 as well as newer bash releases.
+
 - `pystr search` now matches both the query and the selected tags when
   reading from `--text` or `--stdin`. Previously only the tags were used.
 

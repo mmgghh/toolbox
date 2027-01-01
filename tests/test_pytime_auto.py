@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import shutil
 import subprocess
 import time
@@ -341,7 +342,7 @@ def test_auto_shell_init_prints_hook(runner):
     assert "OPENCODE_DISABLE_TERMINAL_TITLE=1" in zsh.output
 
 
-@pytest.mark.skipif(shutil.which("bash") is None, reason="needs bash")
+@pytest.mark.skipif(os.name == "nt" or shutil.which("bash") is None, reason="needs POSIX bash")
 @pytest.mark.parametrize(
     ("setup", "expected"),
     [
@@ -369,7 +370,7 @@ def test_bash_hook_joins_prompt_command_once(tmp_path, setup, expected):
     assert result.stdout.rstrip("\n").endswith(expected)
 
 
-@pytest.mark.skipif(shutil.which("bash") is None, reason="needs bash")
+@pytest.mark.skipif(os.name == "nt" or shutil.which("bash") is None, reason="needs POSIX bash")
 def test_bash_debug_hook_ignores_prompt_commands(tmp_path):
     from pytoolbox.core.activity_shell import snippet
 
@@ -393,6 +394,7 @@ def test_bash_debug_hook_ignores_prompt_commands(tmp_path):
     assert "echo @" in result.stdout
 
 
+@pytest.mark.skipif(os.name == "nt" or shutil.which("bash") is None, reason="needs POSIX bash")
 @pytest.mark.parametrize(
     ("command", "title"),
     [
@@ -423,10 +425,9 @@ def test_watch_pauses_while_screen_locked(runner, db, monkeypatch):
     def locked():
         ticks["n"] += 1
         if ticks["n"] >= 4:
-            import os
             import signal
 
-            os.kill(os.getpid(), signal.SIGINT)
+            signal.raise_signal(signal.SIGINT)
         return ticks["n"] == 2
 
     monkeypatch.setattr(pt, "detect_backend", lambda: "gnome")
@@ -744,10 +745,9 @@ def _run_watch(runner, monkeypatch, clock, on_tick, args=("--interval", "5")):
 
 
 def _stop():
-    import os
     import signal
 
-    os.kill(os.getpid(), signal.SIGINT)
+    signal.raise_signal(signal.SIGINT)
 
 
 def _entries(db):
@@ -817,6 +817,7 @@ def test_watch_rejects_interval_beyond_heartbeat_window(runner, db, monkeypatch)
     assert "--interval" in result.output
 
 
+@pytest.mark.skipif(os.name == "nt", reason="file locking uses fcntl (POSIX only)")
 def test_second_watcher_refuses_to_start(runner, db, monkeypatch):
     import os
 
@@ -834,6 +835,7 @@ def test_second_watcher_refuses_to_start(runner, db, monkeypatch):
         held.close()
 
 
+@pytest.mark.skipif(os.name == "nt", reason="file locking uses fcntl (POSIX only)")
 def test_watch_lock_is_released_on_exit(runner, db, monkeypatch):
     from pytoolbox.pytime import acquire_watch_lock
 

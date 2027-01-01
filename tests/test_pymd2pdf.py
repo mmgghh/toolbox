@@ -679,6 +679,7 @@ def test_offline_blocks_the_mermaid_web_fallback(monkeypatch):
     assert media.render_mermaid("graph TD; A-->B;") is None
 
 
+@needs_fonts
 def test_font_size_reaches_styled_spans(tmp_path, monkeypatch):
     """--font-size must scale bold/italic runs, not just plain body text."""
     source = tmp_path / "styled.md"

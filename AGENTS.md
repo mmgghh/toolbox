@@ -6,7 +6,7 @@
 
 ## Stack
 
-- **Python:** `>=3.9` (CI: 3.9–3.13 on Ubuntu; 3.12 on macOS/Windows).
+- **Python:** `>=3.9` (CI: 3.9–3.15 on Ubuntu; 3.15 on macOS/Windows).
 - **Packaging:** setuptools (`setuptools>=64`, `wheel`) via PEP 517 `pyproject.toml`; `setup.py` is a compatibility shim only. Package manager: pip; no lockfile.
 - **Runtime dependencies:** `click>=8.0`, `requests>=2.25`.
 - **Extras:** `pdf`, `rtl`, `pdf2md`, `excel`, `socks`, `tui`, `secrets`, `all`, `dev` (defined in `pyproject.toml`).

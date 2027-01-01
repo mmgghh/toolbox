@@ -32,6 +32,9 @@ __pytime_precmd() {{
   __pytime_last=$__pytime_cwd
   unset __pytime_armed
   printf '\033]0;%s\007' "$__pytime_cwd"
+  if [[ -n ${{__pytime_no_ps0-}} ]]; then
+    __pytime_armed=1
+  fi
 }}
 __pytime_preexec() {{
   local cmd=$1 first last title
@@ -72,15 +75,29 @@ else
   # command of each line only, like zsh's preexec.
   # Mark the start of interactive input with PS0, after PROMPT_COMMAND
   # functions have run, so the DEBUG trap only titles the user's command
-  # rather than those prompt hooks.
-  if [[ ${PS0-} != *'__pytime_armed'* ]]; then
-    PS0="${PS0-}\${__pytime_armed:=}"
+  # rather than those prompt hooks. bash 3.2 (macOS) has no PS0, so fall back
+  # to HISTCMD, which advances once per entered command, not for prompt hooks.
+  if (( BASH_VERSINFO[0] > 4 || (BASH_VERSINFO[0] == 4 && BASH_VERSINFO[1] >= 4) )); then
+    if [[ ${PS0-} != *'__pytime_armed'* ]]; then
+      PS0="${PS0-}\${__pytime_armed:=}"
+    fi
+    __pytime_debug() {
+      [[ -n $COMP_LINE || -z ${__pytime_armed+x} || $BASH_COMMAND == __pytime_* ]] && return
+      unset __pytime_armed
+      __pytime_preexec "$BASH_COMMAND"
+    }
+  else
+    # bash 3.2 has no PS0, so arm in __pytime_precmd and skip prompt-command
+    # strings (which may be appended after it) until the user's command runs.
+    __pytime_no_ps0=1
+    __pytime_debug() {
+      [[ -n $COMP_LINE || $BASH_COMMAND == __pytime_* ]] && return
+      [[ -z ${__pytime_armed+x} ]] && return
+      [[ -n ${PROMPT_COMMAND-} && $PROMPT_COMMAND == *"$BASH_COMMAND"* ]] && return
+      unset __pytime_armed
+      __pytime_preexec "$BASH_COMMAND"
+    }
   fi
-  __pytime_debug() {
-    [[ -n $COMP_LINE || ! -v __pytime_armed || $BASH_COMMAND == __pytime_* ]] && return
-    unset __pytime_armed
-    __pytime_preexec "$BASH_COMMAND"
-  }
   trap '__pytime_debug' DEBUG
   if [[ $(declare -p PROMPT_COMMAND 2>/dev/null) == "declare -a"* ]]; then
     # bash 5.1+ runs each element of an array PROMPT_COMMAND.
